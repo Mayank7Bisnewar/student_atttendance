@@ -1,0 +1,147 @@
+<div class="module-container">
+  <!-- Top Action Bar -->
+  <div class="top-nav">
+    <div class="nav-left">
+      <button type="button" class="btn btn-outline" (click)="back()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        Back to Dashboard
+      </button>
+      <h2>Faculty & Teacher Management</h2>
+    </div>
+    <div class="nav-right">
+      <button type="button" class="btn btn-danger-outline" (click)="exit()">Exit</button>
+    </div>
+  </div>
+
+  <!-- Notification Alerts -->
+  @if (errorMessage) {
+    <div class="alert alert-danger">
+      <span>{{ errorMessage }}</span>
+    </div>
+  }
+  @if (successMessage) {
+    <div class="alert alert-success">
+      <span>{{ successMessage }}</span>
+    </div>
+  }
+
+  <!-- Split View Layout -->
+  <div class="content-grid">
+    <!-- Left: Registration Form -->
+    <div class="card form-card">
+      <div class="card-header">
+        <h3>New Faculty Registration</h3>
+        <p class="card-desc">Assign department, contact details, and initial login password</p>
+      </div>
+
+      <form (ngSubmit)="save()" class="styled-form">
+        <div class="form-group">
+          <label>Faculty Full Name *</label>
+          <input type="text" [(ngModel)]="tName" name="tName" placeholder="e.g. Dr. Nandini Verma" required />
+        </div>
+
+        <div class="form-group">
+          <label>Official Email Address *</label>
+          <input type="email" [(ngModel)]="tEmail" name="tEmail" placeholder="faculty@attendance.edu" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group col-half">
+            <label>Mobile Number</label>
+            <input type="tel" [(ngModel)]="tMobNum" name="tMobNum" placeholder="+91 9876543210" />
+          </div>
+          <div class="form-group col-half">
+            <label>Portal Password</label>
+            <input type="password" [(ngModel)]="tPass" name="tPass" placeholder="Default: teacher123" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Department</label>
+          <input type="text" [(ngModel)]="tDepartment" name="tDepartment" placeholder="Computer Science & Engineering" />
+        </div>
+
+        <div class="form-group">
+          <label>Assigned Subjects (comma-separated)</label>
+          <input type="text" [(ngModel)]="tSubjects" name="tSubjects" placeholder="e.g. Operating Systems, Computer Vision" />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" [disabled]="submitting">
+            @if (submitting) {
+              <span class="spinner"></span>
+              <span>Registering...</span>
+            } @else {
+              <span>Save Faculty</span>
+            }
+          </button>
+          <button type="button" class="btn btn-outline" (click)="resetForm()">Clear Form</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Right: Faculty Directory Table -->
+    <div class="card table-card">
+      <div class="card-header table-header">
+        <div>
+          <h3>Faculty Directory</h3>
+          <p class="card-desc">Total Instructors: {{ teachers.length }}</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" (click)="fetchTeachers()" [disabled]="loading">
+          Refresh
+        </button>
+      </div>
+
+      @if (loading) {
+        <div class="loading-state">
+          <span class="spinner"></span>
+          <p>Loading faculty list from backend database...</p>
+        </div>
+      } @else if (teachers.length === 0) {
+        <div class="empty-state">
+          <p>No faculty registered yet. Add a new instructor using the form.</p>
+        </div>
+      } @else {
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Sr.</th>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Contact</th>
+                <th>Department</th>
+                <th>Subjects</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (teacher of teachers; track teacher.id) {
+                <tr>
+                  <td>{{ $index + 1 }}</td>
+                  <td><strong>{{ teacher.name }}</strong></td>
+                  <td>{{ teacher.email }}</td>
+                  <td>{{ teacher.mobile_no || '-' }}</td>
+                  <td>{{ teacher.department || '-' }}</td>
+                  <td>
+                    <span class="subject-tag">
+                      {{ (teacher.subjects && teacher.subjects.length > 0) ? teacher.subjects.join(', ') : 'All Courses' }}
+                    </span>
+                  </td>
+                  <td>
+                    <button type="button" class="btn-icon btn-delete" (click)="deleteTeacher(teacher)" title="Delete faculty">
+                      &times;
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+</div>

@@ -1,0 +1,221 @@
+<div class="module-container">
+  <!-- Top Action Bar -->
+  <div class="top-nav">
+    <div class="nav-left">
+      <button type="button" class="btn btn-outline" (click)="back()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="19" y1="12" x2="5" y2="12"></line>
+          <polyline points="12 19 5 12 12 5"></polyline>
+        </svg>
+        Back to Dashboard
+      </button>
+      <h2>Student Enrollment & Biometrics</h2>
+    </div>
+    <div class="nav-right">
+      <button type="button" class="btn btn-danger-outline" (click)="exit()">Exit</button>
+    </div>
+  </div>
+
+  <!-- Alerts -->
+  @if (errorMessage) {
+    <div class="alert alert-danger">
+      <span>{{ errorMessage }}</span>
+    </div>
+  }
+  @if (successMessage) {
+    <div class="alert alert-success">
+      <span>{{ successMessage }}</span>
+    </div>
+  }
+
+  <!-- Split View Layout -->
+  <div class="content-grid">
+    <!-- Left: Enrollment Form -->
+    <div class="card form-card">
+      <div class="card-header">
+        <h3>New Student Registration</h3>
+        <p class="card-desc">Enter demographic and contact details for classroom rosters</p>
+      </div>
+
+      <form (ngSubmit)="save()" class="styled-form">
+        <div class="form-row">
+          <div class="form-group col-half">
+            <label>Roll Number *</label>
+            <input type="text" [(ngModel)]="rollNo" name="rollNo" placeholder="e.g. CS101" required />
+          </div>
+          <div class="form-group col-half">
+            <label>Full Name *</label>
+            <input type="text" [(ngModel)]="name" name="name" placeholder="e.g. Rahul Sharma" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group col-half">
+            <label>Father's Name</label>
+            <input type="text" [(ngModel)]="fatherName" name="fatherName" placeholder="Parent / Guardian Name" />
+          </div>
+          <div class="form-group col-half">
+            <label>Age</label>
+            <input type="number" [(ngModel)]="age" name="age" placeholder="e.g. 21" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Gender</label>
+          <div class="radio-group">
+            <label class="radio-label">
+              <input type="radio" name="gender" value="male" [(ngModel)]="gender" />
+              Male
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="gender" value="female" [(ngModel)]="gender" />
+              Female
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="gender" value="others" [(ngModel)]="gender" />
+              Others
+            </label>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group col-third">
+            <label>Branch / Major</label>
+            <input type="text" [(ngModel)]="branch" name="branch" placeholder="CSE" />
+          </div>
+          <div class="form-group col-third">
+            <label>Year</label>
+            <input type="number" [(ngModel)]="year" name="year" placeholder="2026" />
+          </div>
+          <div class="form-group col-third">
+            <label>Semester</label>
+            <input type="number" [(ngModel)]="sem" name="sem" placeholder="4" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group col-half">
+            <label>Mobile Number</label>
+            <input type="tel" [(ngModel)]="mobileNo" name="mobileNo" placeholder="+91 9876543210" />
+          </div>
+          <div class="form-group col-half">
+            <label>Email Address</label>
+            <input type="email" [(ngModel)]="email" name="email" placeholder="student@college.edu" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Residential Address</label>
+          <input type="text" [(ngModel)]="address" name="address" placeholder="City, State" />
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" [disabled]="submitting">
+            @if (submitting) {
+              <span class="spinner"></span>
+              <span>Registering...</span>
+            } @else {
+              <span>Save Student</span>
+            }
+          </button>
+          <button type="button" class="btn btn-outline" (click)="resetForm()">Clear Form</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Right: Student Directory Table -->
+    <div class="card table-card">
+      <div class="card-header table-header">
+        <div>
+          <h3>Enrolled Students Roster</h3>
+          <p class="card-desc">Total Students: {{ students.length }}</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" (click)="fetchStudents()" [disabled]="loading">
+          Refresh
+        </button>
+      </div>
+
+      @if (loading) {
+        <div class="loading-state">
+          <span class="spinner"></span>
+          <p>Syncing students from backend database...</p>
+        </div>
+      } @else if (students.length === 0) {
+        <div class="empty-state">
+          <p>No students enrolled yet. Register a new student using the form.</p>
+        </div>
+      } @else {
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Sr.</th>
+                <th>Roll No</th>
+                <th>Name</th>
+                <th>Branch</th>
+                <th>Sem</th>
+                <th>Contact</th>
+                <th>Biometrics</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (student of students; track student.id) {
+                <tr>
+                  <td>{{ $index + 1 }}</td>
+                  <td><strong>{{ student.roll_no }}</strong></td>
+                  <td>{{ student.name }}</td>
+                  <td>{{ student.branch || student.class_name }}</td>
+                  <td>{{ student.semester || 'N/A' }}</td>
+                  <td>{{ student.mobile_no || student.email || '-' }}</td>
+                  <td>
+                    <button type="button" class="btn-chip" (click)="openGallery(student)">
+                      Gallery ({{ student.assets?.length || 0 }})
+                    </button>
+                  </td>
+                  <td>
+                    <button type="button" class="btn-icon btn-delete" (click)="deleteStudent(student)" title="Delete student">
+                      &times;
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+
+  <!-- Face Biometric Gallery Modal -->
+  @if (selectedGallery) {
+    <div class="modal-backdrop" (click)="closeGallery()">
+      <div class="modal-card" (click)="$event.stopPropagation()">
+        <div class="modal-header">
+          <div>
+            <h3>Biometric Gallery: {{ selectedGallery.name }}</h3>
+            <p class="modal-subtitle">Roll: {{ selectedGallery.roll_no }} | Class: {{ selectedGallery.class_name }}</p>
+          </div>
+          <button type="button" class="btn-close" (click)="closeGallery()">&times;</button>
+        </div>
+        <div class="modal-body">
+          @if (selectedGallery.assets.length === 0) {
+            <p class="empty-msg">No multi-angle face assets harvested yet. The Autonomous Biometric Harvester will automatically grab high-quality crops during classroom sessions.</p>
+          } @else {
+            <div class="asset-grid">
+              @for (asset of selectedGallery.assets; track asset.slot) {
+                <div class="asset-item">
+                  <div class="asset-slot-badge">{{ asset.slot }}</div>
+                  <div class="asset-details">
+                    <span>Quality Score: {{ asset.quality_score * 100 | number:'1.1-1' }}%</span>
+                    <span class="path-text">{{ asset.image_path }}</span>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>
