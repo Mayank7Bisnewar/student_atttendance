@@ -1,0 +1,117 @@
+<section class="attendance-page">
+    <header class="attendance-header">
+        <div class="page-heading"><p class="eyebrow">Class operations</p><h1>Attendance sessions</h1><p>Schedule classroom sessions and review attendance records.</p></div>
+        <div class="page-actions"><button type="button" class="secondary" (click)="back()">Back to overview</button><button type="button" class="secondary" (click)="exit()">Sign out</button></div>
+    </header>
+    @if (notice) { <p class="notice" role="status">{{ notice }}</p> }
+    @if (error) { <p class="error" role="alert">{{ error }}</p> }
+
+    @if (account?.role === 'admin') {
+        <div class="session-setup-grid">
+            <section class="attendance-card">
+                <header class="card-heading"><div><h2>Recurring timetable</h2><p>Generated periods remain drafts until a subject, teacher, and camera are assigned.</p></div><span class="card-icon">↻</span></header>
+                <form (ngSubmit)="saveTimetable()">
+                    <div class="fields">
+                        <label>Timetable name<input name="timetableName" [(ngModel)]="timetableName" required></label>
+                        <label>Starts on<input type="date" name="timetableStart" [(ngModel)]="timetableStartsOn" required></label>
+                        <label>Ends on (optional)<input type="date" name="timetableEnd" [(ngModel)]="timetableEndsOn"></label>
+                        <label>Timezone<input name="timetableTimezone" [(ngModel)]="timetableTimezone" required></label>
+                        <label class="holiday-field">Holidays<input name="timetableHolidays" [(ngModel)]="timetableHolidays" placeholder="YYYY-MM-DD, YYYY-MM-DD"><small>Enter comma-separated dates.</small></label>
+                    </div>
+                    <fieldset class="weekday-field"><legend>Repeats on</legend>
+                        @for (day of weekdayOptions; track day.value) {
+                            <label><input type="checkbox" [checked]="timetableWeekdays.includes(day.value)" (change)="toggleWeekday(day.value, $event)">{{ day.label.slice(0, 3) }}</label>
+                        }
+                    </fieldset>
+                    <div class="period-heading"><h3>Daily periods</h3><span>Six periods</span></div>
+                    <div class="period-grid">
+                        @for (period of timetablePeriods; track $index; let i = $index) {
+                            <div class="period-row"><strong>Period {{ i + 1 }}</strong><label>Starts<input type="time" name="periodStart{{ i }}" [(ngModel)]="period.starts_at" required></label><label>Ends<input type="time" name="periodEnd{{ i }}" [(ngModel)]="period.ends_at" required></label></div>
+                        }
+                    </div>
+                    <div class="form-actions"><button type="submit">{{ editingTimetableId ? 'Save changes' : 'Create timetable' }}</button>@if (editingTimetableId) { <button type="button" class="secondary" (click)="newTimetable()">Cancel edit</button> }</div>
+                </form>
+                @if (timetables.length) {
+                    <div class="saved-timetables"><h3>Saved timetables</h3>
+                        @for (timetable of timetables; track timetable.id) {
+                            <article><span><strong>{{ timetable.name }}</strong><small>{{ timetable.starts_on }}{{ timetable.ends_on ? ' to ' + timetable.ends_on : ' onward' }}</small></span><span class="row-actions"><button type="button" class="secondary" (click)="editTimetable(timetable)">Edit</button><button type="button" class="text-danger" (click)="removeTimetable(timetable)">Delete</button></span></article>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="attendance-card one-off-card">
+                <header class="card-heading"><div><h2>One-off session</h2><p>Create a single attendance period or import a timetable file.</p></div><span class="card-icon">＋</span></header>
+                <label class="file-field">Import timetable CSV<input id="timetable-file" type="file" accept=".csv,text/csv" (change)="uploadTimetable($event)"><small>CSV files up to 1 MB</small></label>
+                <form (ngSubmit)="store()">
+                    <div class="fields">
+                        <label>Subject<select name="subject" [(ngModel)]="selectedSubject">@for (subject of subjects; track subject.code) { <option [value]="subject.code">{{ subject.name }}</option> }</select></label>
+                        <label>Date<input type="date" name="attendanceDate" [(ngModel)]="selectedDate" required></label>
+                        <label>Starts at<input type="time" name="startTime" [(ngModel)]="startTime" required></label>
+                        <label>Ends at<input type="time" name="endTime" [(ngModel)]="endTime" required></label>
+                        <label class="wide-field">Camera ID<input name="cameraId" [(ngModel)]="cameraId" required placeholder="Configured classroom camera ID"></label>
+                    </div>
+                    <button type="submit">Schedule attendance</button>
+                </form>
+                <p class="camera-note">The camera ID must match a configured backend camera. Camera source addresses are managed separately in classroom camera settings.</p>
+            </section>
+        </div>
+    }
+
+    <section class="attendance-card session-list-card">
+        <header class="list-heading"><div><h2>Scheduled periods</h2><p>{{ sessions.length }} session{{ sessions.length === 1 ? '' : 's' }} in the workspace</p></div></header>
+        @if (sessions.length) {
+            <div class="table-wrap">
+                <table class="session-table">
+                    <thead><tr><th>Subject</th><th>Start</th><th>End</th><th>Camera</th><th>Status</th><th>Assignment</th><th></th></tr></thead>
+                    <tbody>
+                        @for (session of sessions; track session.id) {
+                            <tr>
+                                <td><strong>{{ session.subject_id || 'Unassigned' }}</strong></td>
+                                <td>{{ session.starts_at | date:'short' }}</td>
+                                <td>{{ session.ends_at | date:'short' }}</td>
+                                <td>{{ session.camera_id || '—' }}</td>
+                                <td><span class="status-tag" [class.needs-assignment]="isUnassigned(session)" [class.scheduled]="!isUnassigned(session) && session.active" [class.completed]="!isUnassigned(session) && !session.active">{{ isUnassigned(session) ? 'Needs assignment' : session.active ? 'Scheduled' : 'Complete' }}</span></td>
+                                <td>
+                                    @if (isUnassigned(session) && account?.role !== 'hod') {
+                                        <div class="assignment-fields">
+                                            <select [name]="'assignmentSubject' + session.id" [(ngModel)]="assignmentFor(session).subjectId" aria-label="Subject">
+                                                <option value="">Choose subject</option>
+                                                @for (subject of subjects; track subject.code) { <option [value]="subject.code">{{ subject.name }}</option> }
+                                            </select>
+                                            @if (account?.role === 'admin') {
+                                                <select [name]="'assignmentTeacher' + session.id" [(ngModel)]="assignmentFor(session).teacherId" aria-label="Teacher">
+                                                    <option value="">Choose teacher</option>
+                                                    @for (teacher of teachers; track teacher.id) { <option [value]="teacher.id">{{ teacher.name }}</option> }
+                                                </select>
+                                            } @else { <span class="assigned-to-you">Assigned to you</span> }
+                                            <input [name]="'assignmentCamera' + session.id" [(ngModel)]="assignmentFor(session).cameraId" placeholder="Camera ID" aria-label="Camera ID">
+                                            <button type="button" class="secondary" (click)="assignSession(session)">Assign and schedule</button>
+                                        </div>
+                                    }
+                                </td>
+                                <td><button type="button" class="secondary review-button" (click)="viewResults(session)">Review</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        } @else {
+            <div class="empty-state"><span class="empty-icon">▤</span><strong>No sessions scheduled</strong><p>Attendance sessions will appear here when they are created or imported.</p></div>
+        }
+    </section>
+
+    @if (selectedResultsSession) {
+        <section class="attendance-card results-card">
+            <header class="list-heading"><div><p class="eyebrow">{{ selectedResultsSession.subject_id }}</p><h2>Attendance results</h2><p>{{ selectedResultsSession.starts_at | date:'medium' }}</p></div></header>
+            @if (results.length) {
+                <div class="table-wrap"><table class="results-table">
+                    <thead><tr><th>Enrollment no.</th><th>Student</th><th>Status</th><th>Matched slots</th><th>Confidence</th><th>Action</th></tr></thead>
+                    <tbody>@for (result of results; track result.student_id) {
+                        <tr><td>{{ result.roll_no }}</td><td>{{ result.name }}</td><td><span class="status-tag" [class.scheduled]="result.status === 'present'" [class.needs-assignment]="result.status !== 'present'">{{ result.status | titlecase }}</span></td><td>{{ result.matched_slots }} / 12</td><td>{{ result.confidence | number:'1.2-2' }}</td><td>@if ((account?.role === 'teacher' || account?.role === 'admin') && result.status !== 'present') { <button type="button" class="secondary" (click)="markPresent(selectedResultsSession, result.student_id)">Mark present</button> }</td></tr>
+                    }</tbody>
+                </table></div>
+            } @else { <p class="empty-results">No attendance results are available for this session.</p> }
+        </section>
+    }
+</section>

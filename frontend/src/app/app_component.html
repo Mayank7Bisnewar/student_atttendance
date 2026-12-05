@@ -1,5 +1,33 @@
 <header>
-  <h2>School Management Portal</h2>
+  <nav class="navbar" aria-label="Main navigation">
+    <a class="brand" routerLink="/" aria-label="Attendly home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M5 12.5 9.2 17 19 7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span><strong>Attendly</strong><small>Student attendance</small></span>
+    </a>
+    <div class="navbar-actions">
+      <span class="workspace-label">Campus workspace</span>
+      @if (accountEmail(); as email) {
+        <span class="account-chip" [title]="email" aria-label="Signed-in account">
+          <span class="avatar" aria-hidden="true">{{ email.charAt(0).toUpperCase() }}</span>
+          <span class="account-email">{{ email }}</span>
+        </span>
+      }
+      <button
+        class="theme-toggle"
+        type="button"
+        [attr.aria-pressed]="nightMode()"
+        [attr.aria-label]="nightMode() ? 'Switch to day mode' : 'Switch to night mode'"
+        (click)="toggleNightMode()"
+      >
+        <span aria-hidden="true">{{ nightMode() ? '☼' : '◐' }}</span>
+        <span class="theme-label">{{ nightMode() ? 'Light' : 'Appearance' }}</span>
+      </button>
+    </div>
+  </nav>
 </header>
 
 <main>

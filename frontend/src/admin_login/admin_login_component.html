@@ -1,131 +1,49 @@
-@if (adminlog) {
-  <admin_panel (onExit)="handleExit()"></admin_panel>
+@if (account()?.role === 'admin') {
+    <admin_panel (onExit)="handleExit()"></admin_panel>
 }
-@else if (teacherlog) {
-  <div class="portal-container">
-    <div class="portal-card">
-      <div class="portal-header">
-        <span class="role-badge teacher-badge">Faculty Portal</span>
-        <h2>Welcome, {{ userName }}</h2>
-        <p class="subtitle">Autonomous Biometric Attendance & Lecture Copilot</p>
-      </div>
-      <div class="portal-actions">
-        <button class="btn btn-primary" (click)="adminlog = true; teacherlog = false">
-          Open Classroom Console
-        </button>
-        <button class="btn btn-outline" (click)="handleExit()">Sign Out</button>
-      </div>
-    </div>
-  </div>
+@else if (account()?.role === 'hod') {
+    <hod_panel (onExit)="handleExit()"></hod_panel>
 }
-@else if (studentlog) {
-  <div class="portal-container">
-    <div class="portal-card">
-      <div class="portal-header">
-        <span class="role-badge student-badge">Student Portal</span>
-        <h2>Welcome, {{ userName }}</h2>
-        <p class="subtitle">Self-Service Attendance History & Biometric Profile</p>
-      </div>
-      <div class="portal-content">
-        <div class="status-box">
-          <span class="status-indicator active"></span>
-          <span>Attendance Compliance: <strong>92.4% (Satisfactory)</strong></span>
-        </div>
-      </div>
-      <div class="portal-actions">
-        <button class="btn btn-outline" (click)="handleExit()">Sign Out</button>
-      </div>
-    </div>
-  </div>
+@else if (account()?.role === 'teacher') {
+    <teacher_panel (onExit)="handleExit()"></teacher_panel>
+}
+@else if (account()?.role === 'student') {
+    <student_panel (onExit)="handleExit()"></student_panel>
 }
 @else {
-  <div class="auth-wrapper">
-    <div class="auth-card">
-      <!-- Header -->
-      <div class="auth-header">
-        <div class="brand-icon">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2a5 5 0 0 0-5 5v3a5 5 0 0 0 10 0V7a5 5 0 0 0-5-5z"></path>
-            <path d="M17 14h.01"></path>
-            <path d="M7 14h.01"></path>
-            <path d="M12 17a3 3 0 0 0 3-3V7a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3z"></path>
-          </svg>
-        </div>
-        <h1 class="auth-title">ClassAttendance AI</h1>
-        <p class="auth-subtitle">Autonomous Biometric & AI-Powered Attendance System</p>
-
-        <!-- Backend Connectivity Pill -->
-        <div class="backend-status-pill" [class.online]="backendOnline" [class.offline]="!backendOnline">
-          <span class="dot"></span>
-          <span>{{ backendStatus }}</span>
-        </div>
-      </div>
-
-      <!-- Quick Demo Role Selector -->
-      <div class="demo-accounts-bar">
-        <span class="demo-label">Demo Logins:</span>
-        <button type="button" class="chip-btn" (click)="fillDemo('admin')">Admin</button>
-        <button type="button" class="chip-btn" (click)="fillDemo('teacher')">Faculty</button>
-        <button type="button" class="chip-btn" (click)="fillDemo('student')">Student</button>
-      </div>
-
-      <!-- Error Notification -->
-      @if (errorMessage) {
-        <div class="alert alert-danger">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="12" y1="8" x2="12" y2="12"></line>
-            <line x1="12" y1="16" x2="12.01" y2="16"></line>
-          </svg>
-          <span>{{ errorMessage }}</span>
-        </div>
-      }
-
-      <!-- Login Form -->
-      <form class="auth-form" (ngSubmit)="login()">
-        <div class="form-group">
-          <label for="idInput">ID / Registered Email</label>
-          <div class="input-wrapper">
-            <input
-              id="idInput"
-              type="text"
-              name="id"
-              placeholder="e.g. admin@attendance.edu or admin"
-              [(ngModel)]="id"
-              [disabled]="loading"
-              required
-            />
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="passwordInput">Password</label>
-          <div class="input-wrapper">
-            <input
-              id="passwordInput"
-              type="password"
-              name="password"
-              placeholder="Enter your security password"
-              [(ngModel)]="password"
-              [disabled]="loading"
-              required
-            />
-          </div>
-        </div>
-
-        <button type="submit" class="btn btn-primary btn-block" [disabled]="loading">
-          @if (loading) {
-            <span class="spinner"></span>
-            <span>Authenticating...</span>
-          } @else {
-            <span>Sign In to Dashboard</span>
-          }
-        </button>
-      </form>
-
-      <div class="auth-footer">
-        <p>Enterprise Face-Recognition & Autonomous Agent Pipeline</p>
-      </div>
+    <div class="auth-page">
+        <section class="auth-intro">
+            <div class="auth-brand"><span class="auth-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 12.5 9.2 17 19 7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><strong>Attendly</strong></div>
+            <div class="intro-copy">
+                <span class="intro-kicker">CAMPUS ATTENDANCE, SIMPLIFIED</span>
+                <h1>Every class.<br>In sync.</h1>
+                <p>A considered workspace for attendance, student records, faculty, and classroom setup.</p>
+            </div>
+            <div class="intro-foot"><span class="status-dot"></span> Secure school workspace</div>
+        </section>
+        <section class="auth-panel" aria-labelledby="sign-in-title">
+            <div class="auth-card">
+                @if (registrationRequired()) {
+                    <span class="auth-icon" aria-hidden="true">!</span>
+                    <p class="eyebrow">Access required</p>
+                    <h2 id="sign-in-title">School account not approved</h2>
+                    <p>Student accounts must be added by an administrator or department HOD before sign-in.</p>
+                    <button type="button" class="secondary full-width" (click)="handleExit()">Sign out</button>
+                } @else {
+                    <p class="eyebrow">Welcome back</p>
+                    <h2 id="sign-in-title">Sign in to your workspace</h2>
+                    <p>Use your school Google account to continue.</p>
+                    <button type="button" class="google-signin" [disabled]="busy()" (click)="login()">
+                        <span class="google-mark" aria-hidden="true">G</span>
+                        {{ busy() ? 'Connecting to Google…' : 'Continue with Google' }}
+                        @if (busy()) { <span class="button-spinner" aria-hidden="true"></span> }
+                    </button>
+                    <div class="auth-divider"><span>SECURE ACCESS</span></div>
+                    <p class="auth-note">Your account is verified through your institution's Google sign-in.</p>
+                }
+                @if (error()) { <p class="auth-error" role="alert">{{ error() }}</p> }
+            </div>
+            <footer class="auth-footer">© {{ '2026' }} Attendly <span>·</span> Built for your campus</footer>
+        </section>
     </div>
-  </div>
 }

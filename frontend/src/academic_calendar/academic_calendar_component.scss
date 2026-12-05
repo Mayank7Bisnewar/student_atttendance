@@ -1,0 +1,18 @@
+:host { display: block; min-width: 0; }
+.calendar-page { display: grid; max-width: 1200px; gap: 14px; margin: 0 auto; padding: clamp(16px, 2.5vw, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.calendar-page > button { justify-self: start; min-height: 34px; padding: 6px 10px; font-size: .75rem; }
+.calendar-page h2 { margin: 0; font-size: 1.15rem; font-weight: 670; letter-spacing: -.03em; }
+.calendar-page > p { max-width: 850px; margin: -7px 0 0; font-size: .79rem; line-height: 1.55; }
+form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 4px 0 8px; }
+label { display: grid; min-width: 0; gap: 6px; color: #525968; font-size: .75rem; font-weight: 600; }
+input, select, textarea { width: 100%; min-width: 0; min-height: 39px; padding: 8px 10px; font-size: .8rem; }
+.notes { grid-column: 1 / -1; }
+.notes textarea { min-height: 78px; }
+form > div { display: flex; align-items: flex-end; gap: 8px; }
+form button { min-height: 38px; padding: 7px 11px; font-size: .75rem; }
+.table-wrap { max-width: 100%; }
+table { min-width: 760px; }
+td { vertical-align: middle; font-size: .76rem; }
+td button { min-height: 33px; margin: 2px; padding: 5px 8px; font-size: .7rem; }
+@media (max-width: 850px) { form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { form { grid-template-columns: 1fr; } .notes { grid-column: auto; } }

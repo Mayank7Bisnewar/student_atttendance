@@ -1,156 +1,215 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, output } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { Student, StudentCreate, StudentGalleryResponse } from '../app/core/models';
-import { StudentService } from '../app/core/services/student.service';
+import {
+    ChangeDetectorRef,
+    Component,
+    OnInit,
+    inject,
+    output,
+} from "@angular/core";
+import { FormsModule } from "@angular/forms";
+import { CommonModule } from "@angular/common"; // Added for *ngIf and *ngFor support
+import {
+    FirebaseAuthService,
+    StudentAccount,
+    StudentView,
+} from "../app/firebase_auth.service";
 
 @Component({
-  selector: 'add_student',
-  standalone: true,
-  templateUrl: './add_student_component.html',
-  styleUrl: './add_student_component.scss',
-  imports: [CommonModule, FormsModule]
+    selector: "add_student",
+    standalone: true,
+    templateUrl: "add_student_component.html",
+    styleUrl: "add_student_component.scss",
+    imports: [FormsModule, CommonModule] // Added CommonModule here
 })
 export class AddStudent implements OnInit {
-  private studentService = inject(StudentService);
+    private readonly auth = inject(FirebaseAuthService);
+    private readonly changeDetector = inject(ChangeDetectorRef);
 
-  onStuBack = output<void>();
-  onStuExit = output<void>();
+    onStuBack = output<void>();
+    onStuExit = output<void>();
 
-  // Form Fields
-  rollNo = '';
-  name = '';
-  fatherName = '';
-  gender = 'male';
-  age = '';
-  branch = 'CSE';
-  year = '2026';
-  sem = '4';
-  mobileNo = '';
-  email = '';
-  address = '';
-  department = 'Computer Science & Engineering';
+    rollNo = "";
+    name = "";
+    fatherName = "";
+    gender = "";
+    age = "";
+    branch = "";
+    department = "";
+    year = "";
+    sem = "";
+    mobileNo = "";
+    email = "";
+    address = "";
+    error = "";
+    departmentLocked = false;
+    assignedDepartment = "";
 
-  // State Management
-  students: Student[] = [];
-  loading = false;
-  submitting = false;
-  errorMessage = '';
-  successMessage = '';
+    editIndex = -1;
 
-  // Face Gallery Modal
-  selectedGallery: StudentGalleryResponse | null = null;
-  loadingGallery = false;
+    students: StudentView[] = [];
+    studentQuery = "";
 
-  ngOnInit(): void {
-    this.fetchStudents();
-  }
-
-  fetchStudents(): void {
-    this.loading = true;
-    this.errorMessage = '';
-    this.studentService.getAll().subscribe({
-      next: (data) => {
-        this.students = data;
-        this.loading = false;
-      },
-      error: (err) => {
-        this.errorMessage = 'Failed to load students from backend: ' + err.message;
-        this.loading = false;
-      }
-    });
-  }
-
-  save(): void {
-    this.errorMessage = '';
-    this.successMessage = '';
-
-    if (!this.name.trim() || !this.rollNo.trim()) {
-      this.errorMessage = 'Student Name and Roll Number are required.';
-      return;
+    get filteredStudents(): StudentView[] {
+        const query = this.studentQuery.trim().toLocaleLowerCase();
+        if (!query) return this.students;
+        return this.students.filter((student) =>
+            [student.name, student.rollNo, student.email, student.department]
+                .some((value) => value?.toLocaleLowerCase().includes(query)),
+        );
     }
 
-    const payload: StudentCreate = {
-      name: this.name.trim(),
-      roll_no: this.rollNo.trim(),
-      class_name: `${this.branch}-${this.year}`,
-      department: this.department,
-      father_name: this.fatherName.trim() || undefined,
-      gender: this.gender,
-      age: this.age ? parseInt(this.age, 10) : undefined,
-      branch: this.branch,
-      year: this.year ? parseInt(this.year, 10) : undefined,
-      semester: this.sem ? parseInt(this.sem, 10) : undefined,
-      mobile_no: this.mobileNo.trim() || undefined,
-      email: this.email.trim() || undefined,
-      address: this.address.trim() || undefined,
-      status: 'active'
-    };
-
-    this.submitting = true;
-    this.studentService.create(payload).subscribe({
-      next: (newStudent) => {
-        this.submitting = false;
-        this.successMessage = `Student "${newStudent.name}" enrolled successfully!`;
-        this.students.unshift(newStudent);
-        this.resetForm();
-      },
-      error: (err) => {
-        this.submitting = false;
-        this.errorMessage = 'Failed to save student: ' + err.message;
-      }
-    });
-  }
-
-  deleteStudent(student: Student): void {
-    if (!confirm(`Are you sure you want to delete ${student.name} (Roll: ${student.roll_no})?`)) {
-      return;
+    async ngOnInit(): Promise<void> {
+        try {
+            const [account, students] = await Promise.all([
+                this.auth.session(),
+                this.auth.listStudents(),
+            ]);
+            this.departmentLocked = account.role === "hod";
+            this.assignedDepartment = account.department ?? "";
+            if (this.departmentLocked) this.department = this.assignedDepartment;
+            this.students = students.map((student) => this.fromAccount(student));
+        } catch (error) {
+            this.showError(error);
+        } finally {
+            this.changeDetector.markForCheck();
+        }
     }
 
-    this.studentService.delete(student.id).subscribe({
-      next: () => {
-        this.students = this.students.filter((s) => s.id !== student.id);
-        this.successMessage = `Student ${student.name} removed.`;
-      },
-      error: (err) => {
-        this.errorMessage = 'Failed to delete student: ' + err.message;
-      }
-    });
-  }
+    async save(): Promise<void> {
+        if (this.editIndex !== -1) {
+            alert("You are editing a student. Please click Update.");
+            return;
+        }
 
-  openGallery(student: Student): void {
-    this.loadingGallery = true;
-    this.studentService.getGallery(student.id).subscribe({
-      next: (gallery) => {
-        this.selectedGallery = gallery;
-        this.loadingGallery = false;
-      },
-      error: (err) => {
-        this.loadingGallery = false;
-        alert('Could not retrieve biometric gallery: ' + err.message);
-      }
-    });
-  }
+        try {
+            const student = await this.auth.createStudent(this.profile());
+            this.students.push(this.fromAccount(student));
+            this.clearForm();
+        } catch (error) {
+            this.showError(error);
+        } finally {
+            this.changeDetector.markForCheck();
+        }
+    }
 
-  closeGallery(): void {
-    this.selectedGallery = null;
-  }
+    edit(index: number)
+    {
+        const student = this.students[index];
 
-  resetForm(): void {
-    this.rollNo = '';
-    this.name = '';
-    this.fatherName = '';
-    this.age = '';
-    this.mobileNo = '';
-    this.email = '';
-    this.address = '';
-  }
+        this.editIndex = index;
 
-  exit(): void {
-    this.onStuExit.emit();
-  }
+        this.rollNo = String(student.rollNo);
+        this.name = student.name;
+        this.fatherName = student.fatherName;
+        this.gender = student.gender;
+        this.age = String(student.age);
+        this.branch = student.branch;
+        this.department = student.department ?? "";
+        this.year = String(student.year);
+        this.sem = String(student.sem);
+        this.mobileNo = String(student.mobileNo);
+        this.email = student.email;
+        this.address = student.address;
+    }
 
-  back(): void {
-    this.onStuBack.emit();
-  }
+    async update(): Promise<void> {
+        if (this.editIndex === -1) {
+            alert("Please select a student to update");
+            return;
+        }
+
+        try {
+            const id = String(this.students[this.editIndex].id);
+            const student = await this.auth.updateStudent(id, this.profile());
+            this.students[this.editIndex] = {
+                ...this.students[this.editIndex],
+                ...this.fromAccount(student),
+            };
+            this.clearForm();
+        } catch (error) {
+            this.showError(error);
+        } finally {
+            this.changeDetector.markForCheck();
+        }
+    }
+
+    clearForm() {
+        this.rollNo = "";
+        this.name = "";
+        this.fatherName = "";
+        this.gender = "";
+        this.age = "";
+        this.branch = "";
+        this.department = this.departmentLocked ? this.assignedDepartment : "";
+        this.year = "";
+        this.sem = "";
+        this.mobileNo = "";
+        this.email = "";
+        this.address = "";
+        this.error = "";
+
+        this.editIndex = -1;
+    }
+
+    async delete(index: number): Promise<void> {
+        if (confirm("Do you want to delete this student?")) {
+            try {
+                await this.auth.deleteStudent(this.students[index].id);
+                this.students.splice(index, 1);
+            } catch (error) {
+                this.showError(error);
+            } finally {
+                this.changeDetector.markForCheck();
+            }
+        }
+    }
+
+    private profile(): Omit<StudentAccount, "id"> {
+        return {
+            name: this.name,
+            roll_no: this.rollNo,
+            class_name: this.branch,
+            department: this.department,
+            father_name: this.fatherName,
+            gender: this.gender,
+            age: this.age,
+            year: this.year,
+            semester: this.sem,
+            mobile_no: this.mobileNo,
+            address: this.address,
+            email: this.email,
+        };
+    }
+
+    private fromAccount(student: StudentAccount): StudentView {
+        return {
+            id: student.id,
+            rollNo: student.roll_no,
+            name: student.name,
+            class_name: student.class_name,
+            department: student.department ?? "",
+            fatherName: student.father_name ?? "",
+            gender: student.gender ?? "",
+            age: student.age ?? "",
+            branch: student.class_name,
+            year: student.year ?? "",
+            sem: student.semester ?? "",
+            mobileNo: student.mobile_no ?? "",
+            email: student.email ?? "",
+            address: student.address ?? "",
+            images: [],
+        };
+    }
+
+    private showError(error: unknown): void {
+        this.error = error instanceof Error ? error.message : "Student request failed.";
+        this.changeDetector.markForCheck();
+    }
+
+    exit() {
+        this.onStuExit.emit();
+    }
+
+    back() {
+        this.onStuBack.emit();
+    }
 }

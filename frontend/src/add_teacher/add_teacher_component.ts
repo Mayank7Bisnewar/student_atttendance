@@ -1,116 +1,118 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, output } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  OnInit,
+  inject,
+  output,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Teacher, TeacherCreate } from '../app/core/models';
-import { TeacherService } from '../app/core/services/teacher.service';
+import {
+  Account,
+  FirebaseAuthService,
+  TeacherAccount,
+} from '../app/firebase_auth.service';
 
 @Component({
   selector: 'add_teacher',
+  imports: [FormsModule],
   standalone: true,
-  templateUrl: './add_teacher_component.html',
-  styleUrl: './add_teacher_component.scss',
-  imports: [CommonModule, FormsModule]
+  styleUrl: 'add_teacher_component.scss',
+  templateUrl: 'add_teacher_component.html',
 })
 export class AddTeacher implements OnInit {
-  private teacherService = inject(TeacherService);
+  private readonly auth = inject(FirebaseAuthService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
 
   onTeaBack = output<void>();
   onTeaExit = output<void>();
 
-  // Form Fields
   tName = '';
-  tMobNum = '';
   tEmail = '';
-  tPass = '';
-  tDepartment = 'Computer Science & Engineering';
-  tSubjects = 'Computer Vision, Operating Systems';
+  tMobNum = '';
+  department = '';
+  account: Account | null = null;
+  selectedId: string | null = null;
+  teachers: TeacherAccount[] = [];
+  error = '';
+  teacherQuery = '';
 
-  // State Management
-  teachers: Teacher[] = [];
-  loading = false;
-  submitting = false;
-  errorMessage = '';
-  successMessage = '';
-
-  ngOnInit(): void {
-    this.fetchTeachers();
+  get filteredTeachers(): TeacherAccount[] {
+    const query = this.teacherQuery.trim().toLocaleLowerCase();
+    if (!query) return this.teachers;
+    return this.teachers.filter((teacher) =>
+      [teacher.name, teacher.email, teacher.department]
+        .some((value) => value?.toLocaleLowerCase().includes(query)),
+    );
   }
 
-  fetchTeachers(): void {
-    this.loading = true;
-    this.errorMessage = '';
-    this.teacherService.getAll().subscribe({
-      next: (data) => {
-        this.teachers = data;
-        this.loading = false;
-      },
-      error: (err) => {
-        this.errorMessage = 'Failed to load faculty from backend: ' + err.message;
-        this.loading = false;
-      }
-    });
+  async ngOnInit(): Promise<void> {
+    await this.loadTeachers();
   }
 
-  save(): void {
-    this.errorMessage = '';
-    this.successMessage = '';
+  async save(): Promise<void> {
+    try {
+      const teacher = await this.auth.createTeacher(this.profile());
+      this.teachers.push(teacher);
+      this.clearForm();
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
 
-    if (!this.tName.trim() || !this.tEmail.trim()) {
-      this.errorMessage = 'Teacher Name and Email are required.';
+  async update(): Promise<void> {
+    if (!this.selectedId) {
+      this.error = 'Select a teacher to update.';
       return;
     }
 
-    const subjectsList = this.tSubjects
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-
-    const payload: TeacherCreate = {
-      name: this.tName.trim(),
-      email: this.tEmail.trim(),
-      password: this.tPass.trim() || 'teacher123',
-      mobile_no: this.tMobNum.trim() || undefined,
-      department: this.tDepartment,
-      subjects: subjectsList,
-      role: 'teacher'
-    };
-
-    this.submitting = true;
-    this.teacherService.create(payload).subscribe({
-      next: (newTeacher) => {
-        this.submitting = false;
-        this.successMessage = `Faculty "${newTeacher.name}" added successfully!`;
-        this.teachers.unshift(newTeacher);
-        this.resetForm();
-      },
-      error: (err) => {
-        this.submitting = false;
-        this.errorMessage = 'Failed to save faculty: ' + err.message;
-      }
-    });
-  }
-
-  deleteTeacher(teacher: Teacher): void {
-    if (!confirm(`Are you sure you want to remove ${teacher.name} (${teacher.email})?`)) {
-      return;
+    try {
+      const teacher = await this.auth.updateTeacher(this.selectedId, this.profile());
+      this.teachers = this.teachers.map((item) =>
+        item.id === teacher.id ? teacher : item,
+      );
+      this.clearForm();
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
-
-    this.teacherService.delete(teacher.id).subscribe({
-      next: () => {
-        this.teachers = this.teachers.filter((t) => t.id !== teacher.id);
-        this.successMessage = `Faculty ${teacher.name} removed.`;
-      },
-      error: (err) => {
-        this.errorMessage = 'Failed to delete faculty member: ' + err.message;
-      }
-    });
   }
 
-  resetForm(): void {
+  clearForm(): void {
     this.tName = '';
-    this.tMobNum = '';
     this.tEmail = '';
-    this.tPass = '';
+    this.tMobNum = '';
+    this.department = this.account?.department ?? '';
+    this.selectedId = null;
+    this.error = '';
+  }
+
+  edit(teacher: TeacherAccount): void {
+    this.selectedId = teacher.id;
+    this.tName = teacher.name;
+    this.tEmail = teacher.email;
+    this.tMobNum = teacher.mobile_no ?? '';
+    this.department = teacher.department ?? '';
+  }
+
+  async delete(teacher: TeacherAccount): Promise<void> {
+    if (!confirm('Do you want to delete this teacher?')) {
+      return;
+    }
+
+    try {
+      await this.auth.deleteTeacher(teacher.id);
+      this.teachers = this.teachers.filter((item) => item.id !== teacher.id);
+      if (this.selectedId === teacher.id) {
+        this.clearForm();
+      }
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
+    }
   }
 
   back(): void {
@@ -119,5 +121,34 @@ export class AddTeacher implements OnInit {
 
   exit(): void {
     this.onTeaExit.emit();
+  }
+
+  private async loadTeachers(): Promise<void> {
+    try {
+      [this.account, this.teachers] = await Promise.all([
+        this.auth.session(),
+        this.auth.listTeachers(),
+      ]);
+      this.department = this.account.department ?? '';
+    } catch (error) {
+      this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private showError(error: unknown): void {
+    this.error = error instanceof Error ? error.message : 'Teacher request failed.';
+    this.changeDetector.markForCheck();
+  }
+
+  private profile(): Omit<TeacherAccount, 'id'> {
+    return {
+      name: this.tName.trim(),
+      email: this.tEmail.trim(),
+      department: this.department.trim(),
+      subjects: this.teachers.find((teacher) => teacher.id === this.selectedId)?.subjects ?? [],
+      mobile_no: this.tMobNum.trim(),
+    };
   }
 }

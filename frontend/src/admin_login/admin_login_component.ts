@@ -1,103 +1,87 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
-import { AuthService } from '../app/core/services/auth.service';
+import {
+  ChangeDetectorRef,
+  Component,
+  OnInit,
+  inject,
+  signal,
+} from '@angular/core';
 import { AdminPanel } from '../admin_panel/admin_panel_component';
+import { HodPanel } from '../hod_panel/hod_panel_component';
+import { TeacherPanel } from '../teacher_panel/teacher_panel_component';
+import { StudentPanel } from '../student_panel/student_panel_component';
+import {
+  AuthApiError,
+  Account,
+  FirebaseAuthService,
+} from '../app/firebase_auth.service';
 
 @Component({
   selector: 'admin',
   standalone: true,
-  templateUrl: './admin_login_component.html',
-  styleUrl: './admin_login_component.scss',
-  imports: [CommonModule, FormsModule, AdminPanel]
+  templateUrl: 'admin_login_component.html',
+  styleUrl: 'admin_login_component.scss',
+  imports: [AdminPanel, HodPanel, TeacherPanel, StudentPanel],
 })
 export class AdminLogin implements OnInit {
-  private authService = inject(AuthService);
-  private router = inject(Router);
+  private readonly auth = inject(FirebaseAuthService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
 
-  id = '';
-  password = '';
-  loading = false;
-  errorMessage = '';
-  backendStatus = 'Checking...';
-  backendOnline = false;
+  account = signal<Account | null>(null);
+  registrationRequired = signal(false);
+  busy = signal(false);
+  error = signal('');
 
-  adminlog = false;
-  teacherlog = false;
-  studentlog = false;
-
-  userRole: string | null = null;
-  userName = '';
-
-  ngOnInit(): void {
-    this.checkHealth();
-  }
-
-  checkHealth(): void {
-    this.authService.checkHealth().subscribe({
-      next: (res) => {
-        this.backendOnline = res.status === 'ok';
-        this.backendStatus = this.backendOnline ? `Connected (${res.mode} mode)` : 'Backend Offline';
-      },
-      error: () => {
-        this.backendOnline = false;
-        this.backendStatus = 'Backend Offline (FastAPI not reachable)';
+  async ngOnInit(): Promise<void> {
+    try {
+      await this.auth.completeRedirectSignIn();
+      if (await this.auth.currentUser()) {
+        await this.loadAccount();
       }
-    });
-  }
-
-  fillDemo(role: 'admin' | 'teacher' | 'student'): void {
-    this.errorMessage = '';
-    if (role === 'admin') {
-      this.id = 'admin@attendance.edu';
-      this.password = 'admin123';
-    } else if (role === 'teacher') {
-      this.id = 'teacher@attendance.edu';
-      this.password = 'teacher123';
-    } else {
-      this.id = 'student@attendance.edu';
-      this.password = 'student123';
+    } catch (error) {
+      this.error.set(this.message(error));
     }
   }
 
-  login(): void {
-    this.errorMessage = '';
-    if (!this.id.trim() || !this.password.trim()) {
-      this.errorMessage = 'Please enter both ID/Email and Password.';
-      return;
+  async login(): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.signInWithGoogle();
+      await this.loadAccount();
+    } catch (error) {
+      this.error.set(this.message(error));
+    } finally {
+      this.busy.set(false);
     }
-
-    this.loading = true;
-    this.authService.login({ email: this.id.trim(), password: this.password }).subscribe({
-      next: (res) => {
-        this.loading = false;
-        this.userRole = res.user.role;
-        this.userName = res.user.name;
-
-        if (res.user.role === 'admin') {
-          this.adminlog = true;
-        } else if (res.user.role === 'teacher') {
-          this.teacherlog = true;
-        } else {
-          this.studentlog = true;
-        }
-      },
-      error: (err) => {
-        this.loading = false;
-        this.errorMessage = err.message || 'Invalid credentials or backend unreachable.';
-      }
-    });
   }
 
-  handleExit(): void {
-    this.authService.logout();
-    this.adminlog = false;
-    this.teacherlog = false;
-    this.studentlog = false;
-    this.id = '';
-    this.password = '';
-    this.userRole = null;
-    this.userName = '';
+  async handleExit(): Promise<void> {
+    try {
+      await this.auth.signOut();
+      this.account.set(null);
+      this.registrationRequired.set(false);
+    } catch (error) {
+      this.error.set(this.message(error));
+    }
+  }
+
+  private async loadAccount(): Promise<void> {
+    try {
+      this.account.set(await this.auth.session());
+      this.registrationRequired.set(false);
+      this.changeDetector.detectChanges();
+    } catch (error) {
+      if (error instanceof AuthApiError && error.status === 404) {
+        this.registrationRequired.set(true);
+        this.account.set(null);
+        this.changeDetector.detectChanges();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  private message(error: unknown): string {
+    return error instanceof Error ? error.message : 'Sign-in failed.';
   }
 }

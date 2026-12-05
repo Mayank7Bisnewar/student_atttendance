@@ -1,0 +1,73 @@
+<main class="camera-page">
+  <div class="page-actions">
+    <button type="button" class="secondary" (click)="back()">Back</button>
+    <button type="button" class="secondary" (click)="exit()">Sign out</button>
+  </div>
+  <p class="eyebrow">Classroom setup</p>
+  <h2>Camera assignments</h2>
+  <p class="intro">
+    Assign a camera mapping to a department, class, and semester. Teachers can
+    use the mapped backend camera or their own phone or laptop camera.
+  </p>
+
+  <form (ngSubmit)="save()">
+    <label>
+      Camera name
+      <input name="name" [(ngModel)]="name" required placeholder="Room 204 camera">
+    </label>
+    <label>
+      Location
+      <input name="location" [(ngModel)]="location" required placeholder="Building A, Room 204">
+    </label>
+    <label>
+      Camera source
+      <input name="source" [(ngModel)]="source" required placeholder="0 or rtsp://camera-address">
+    </label>
+    <label>
+      Department
+      <input
+        name="department"
+        [(ngModel)]="department"
+        required
+        [readonly]="account?.role === 'hod'"
+      >
+    </label>
+    <label>
+      Class
+      <input name="className" [(ngModel)]="className" required placeholder="CSE">
+    </label>
+    <label>
+      Semester
+      <input name="semester" [(ngModel)]="semester" required placeholder="4">
+    </label>
+    <button type="submit">Save camera assignment</button>
+  </form>
+
+  <p class="hint">
+    Source values are opened by the backend, not the teacher’s browser. For example,
+    <code>0</code> refers to a camera attached to the backend host. Use a stream URL
+    for an IP camera. When a teacher selects their phone or laptop camera, this
+    source is not opened. Teachers never receive the source URL.
+  </p>
+  @if (notice) { <p role="status" class="notice">{{ notice }}</p> }
+  @if (error) { <p role="alert" class="error">{{ error }}</p> }
+
+  <section aria-labelledby="camera-list-title">
+    <h3 id="camera-list-title">Configured cameras</h3>
+    @if (cameras.length) {
+      <div class="camera-list">
+        @for (camera of cameras; track camera.id) {
+          <article>
+            <div>
+              <div class="camera-title"><strong>{{ camera.name }}</strong><span class="camera-state" [class.online]="camera.status === 'online'" [class.offline]="camera.status === 'offline'"><span></span>{{ camera.status }}</span></div>
+              <p>{{ camera.location }} · {{ camera.department }} · {{ camera.class_name }} · Semester {{ camera.semester }}</p>
+            </div>
+            <button type="button" class="secondary" (click)="remove(camera)">Remove</button>
+          </article>
+        }
+      </div>
+    } @else {
+      <p>No classroom camera assignments have been configured.</p>
+    }
+  </section>
+</main>
