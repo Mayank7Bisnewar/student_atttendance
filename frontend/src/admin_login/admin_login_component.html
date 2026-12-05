@@ -1,0 +1,49 @@
+@if (account()?.role === 'admin') {
+    <admin_panel (onExit)="handleExit()"></admin_panel>
+}
+@else if (account()?.role === 'hod') {
+    <hod_panel (onExit)="handleExit()"></hod_panel>
+}
+@else if (account()?.role === 'teacher') {
+    <teacher_panel (onExit)="handleExit()"></teacher_panel>
+}
+@else if (account()?.role === 'student') {
+    <student_panel (onExit)="handleExit()"></student_panel>
+}
+@else {
+    <div class="auth-page">
+        <section class="auth-intro">
+            <div class="auth-brand"><span class="auth-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 12.5 9.2 17 19 7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><strong>Attendly</strong></div>
+            <div class="intro-copy">
+                <span class="intro-kicker">CAMPUS ATTENDANCE, SIMPLIFIED</span>
+                <h1>Every class.<br>In sync.</h1>
+                <p>A considered workspace for attendance, student records, faculty, and classroom setup.</p>
+            </div>
+            <div class="intro-foot"><span class="status-dot"></span> Secure school workspace</div>
+        </section>
+        <section class="auth-panel" aria-labelledby="sign-in-title">
+            <div class="auth-card">
+                @if (registrationRequired()) {
+                    <span class="auth-icon" aria-hidden="true">!</span>
+                    <p class="eyebrow">Access required</p>
+                    <h2 id="sign-in-title">School account not approved</h2>
+                    <p>Student accounts must be added by an administrator or department HOD before sign-in.</p>
+                    <button type="button" class="secondary full-width" (click)="handleExit()">Sign out</button>
+                } @else {
+                    <p class="eyebrow">Welcome back</p>
+                    <h2 id="sign-in-title">Sign in to your workspace</h2>
+                    <p>Use your school Google account to continue.</p>
+                    <button type="button" class="google-signin" [disabled]="busy()" (click)="login()">
+                        <span class="google-mark" aria-hidden="true">G</span>
+                        {{ busy() ? 'Connecting to Google…' : 'Continue with Google' }}
+                        @if (busy()) { <span class="button-spinner" aria-hidden="true"></span> }
+                    </button>
+                    <div class="auth-divider"><span>SECURE ACCESS</span></div>
+                    <p class="auth-note">Your account is verified through your institution's Google sign-in.</p>
+                }
+                @if (error()) { <p class="auth-error" role="alert">{{ error() }}</p> }
+            </div>
+            <footer class="auth-footer">© {{ '2026' }} Attendly <span>·</span> Built for your campus</footer>
+        </section>
+    </div>
+}

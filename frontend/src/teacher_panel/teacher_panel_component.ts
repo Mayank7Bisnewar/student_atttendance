@@ -1,0 +1,472 @@
+import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  ViewChild,
+  inject,
+  output,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import {
+  Account,
+  AttendanceResult,
+  AttendanceSession,
+  AuthApiError,
+  FirebaseAuthService,
+  StudentAccount,
+  TeacherCameraAssignment,
+  TeacherCameraAvailability,
+} from '../app/firebase_auth.service';
+
+@Component({
+  selector: 'teacher_panel',
+  standalone: true,
+  templateUrl: 'teacher_panel_component.html',
+  styleUrl: 'teacher_panel_component.scss',
+  imports: [CommonModule, FormsModule],
+})
+export class TeacherPanel implements OnInit, OnDestroy {
+  private readonly auth = inject(FirebaseAuthService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
+  private refreshHandle: ReturnType<typeof setInterval> | null = null;
+  private mobileFrameHandle: ReturnType<typeof setInterval> | null = null;
+  private startupTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  private uploadingMobileFrame = false;
+  mobileStream: MediaStream | null = null;
+
+  @ViewChild('mobilePreview') private mobileVideo?: ElementRef<HTMLVideoElement>;
+
+  onExit = output<void>();
+  account: Account | null = null;
+  students: StudentAccount[] = [];
+  sessions: AttendanceSession[] = [];
+  cameras: TeacherCameraAssignment[] = [];
+  results: AttendanceResult[] = [];
+  activeSession: AttendanceSession | null = null;
+  cameraAvailability: TeacherCameraAvailability | null = null;
+  selectedClass = '';
+  selectedSemester = '';
+  selectedCameraId = '';
+  cameraSource: 'fixed' | 'mobile' = 'fixed';
+  subject = 'Class attendance';
+  durationMinutes = 60;
+  search = '';
+  error = '';
+  notice = '';
+  loading = true;
+
+  async ngOnInit(): Promise<void> {
+    this.startupTimeoutHandle = setTimeout(() => {
+      if (this.loading) {
+        this.loading = false;
+        this.error =
+          'Teaching workspace is taking too long to load. Check the API connection and reload.';
+        this.changeDetector.markForCheck();
+      }
+    }, 10_000);
+    try {
+      [this.account, this.students, this.sessions] = await Promise.all([
+        this.auth.session(),
+        this.auth.listStudents(),
+        this.auth.listSessions(),
+      ]);
+      this.selectedClass = this.classOptions[0] ?? '';
+      this.selectedSemester = this.semesterOptions[0] ?? '';
+      this.activeSession =
+        this.sessions.find(
+          (session) => session.active && session.class_name && session.semester,
+        ) ?? null;
+      if (this.activeSession) {
+        this.selectedClass = this.activeSession.class_name ?? this.selectedClass;
+        this.selectedSemester =
+          this.activeSession.semester ?? this.selectedSemester;
+        this.cameraSource = this.activeSession.camera_source ?? 'fixed';
+      }
+      this.loading = false;
+      this.changeDetector.markForCheck();
+      void this.loadCameras();
+      if (this.activeSession) {
+        this.startPolling();
+        void this.refreshResults();
+      }
+    } catch (error) {
+      this.showError(error, 'Could not load your teaching workspace.');
+    } finally {
+      if (this.startupTimeoutHandle !== null) {
+        clearTimeout(this.startupTimeoutHandle);
+        this.startupTimeoutHandle = null;
+      }
+      this.loading = false;
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.startupTimeoutHandle !== null) {
+      clearTimeout(this.startupTimeoutHandle);
+      this.startupTimeoutHandle = null;
+    }
+    this.stopPolling();
+    this.stopMobileFrameUpload();
+    this.stopMobilePreview();
+  }
+
+  get classOptions(): string[] {
+    return [
+      ...new Set(
+        this.students
+          .filter((student) => (student.status ?? 'active') === 'active')
+          .map((student) => student.class_name),
+      ),
+    ]
+      .filter(Boolean)
+      .sort();
+  }
+
+  get semesterOptions(): string[] {
+    return [
+      ...new Set(
+        this.students
+          .filter(
+            (student) =>
+              student.class_name === this.selectedClass &&
+              (student.status ?? 'active') === 'active',
+          )
+          .map((student) => student.semester ?? '')
+          .filter(Boolean),
+      ),
+    ].sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+  }
+
+  get filteredResults(): AttendanceResult[] {
+    const query = this.search.trim().toLocaleLowerCase();
+    if (!query) return this.results;
+    return this.results.filter(
+      (result) =>
+        result.name.toLocaleLowerCase().includes(query) ||
+        result.roll_no.toLocaleLowerCase().includes(query),
+    );
+  }
+
+  get presentCount(): number {
+    return this.results.filter((result) => result.status === 'present').length;
+  }
+
+  get needsReviewCount(): number {
+    return this.results.filter((result) => result.status !== 'present').length;
+  }
+
+  async classChanged(): Promise<void> {
+    this.selectedSemester = this.semesterOptions[0] ?? '';
+    await this.loadCameras();
+  }
+
+  async semesterChanged(): Promise<void> {
+    await this.loadCameras();
+  }
+
+  async cameraChanged(): Promise<void> {
+    this.cameraAvailability = null;
+    if (this.cameraSource === 'fixed') {
+      this.stopMobilePreview();
+      await this.checkCamera();
+    } else {
+      await this.startMobilePreview();
+    }
+  }
+
+  async enableMobileCamera(): Promise<void> {
+    if (await this.startMobilePreview() && this.activeSession?.active) {
+      this.startMobileFrameUpload();
+    }
+  }
+
+  async checkCamera(): Promise<void> {
+    const camera = this.cameras.find((item) => item.id === this.selectedCameraId);
+    if (!camera || !this.selectedClass || !this.selectedSemester) {
+      this.cameraAvailability = null;
+      return;
+    }
+    try {
+      this.cameraAvailability = await this.auth.teacherCameraStatus(
+        camera.id,
+        this.selectedClass,
+        this.selectedSemester,
+      );
+    } catch (error) {
+      this.showError(error, 'Could not check the classroom camera.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  async startSession(): Promise<void> {
+    this.error = '';
+    this.notice = '';
+    if (
+      !this.selectedClass ||
+      !this.selectedSemester ||
+      !this.selectedCameraId ||
+      !this.subject.trim()
+    ) {
+      this.error = 'Choose a class, semester, and assigned camera first.';
+      return;
+    }
+    if (this.cameraSource === 'mobile' && !(await this.startMobilePreview())) {
+      return;
+    }
+    if (this.cameraSource === 'fixed') {
+      await this.checkCamera();
+      if (!this.cameraAvailability?.online) {
+        this.cameraSource = 'mobile';
+        const previewStarted = await this.startMobilePreview();
+        if (previewStarted) {
+          this.error =
+            'The classroom camera is offline. The mobile preview is ready; start attendance again to continue.';
+        }
+        return;
+      }
+    }
+
+    try {
+      this.activeSession = await this.auth.startTeacherSession({
+        subject_id: this.subject.trim(),
+        class_name: this.selectedClass,
+        semester: this.selectedSemester,
+        camera_id: this.selectedCameraId,
+        camera_source: this.cameraSource,
+        duration_minutes: this.durationMinutes,
+      });
+      this.sessions = [this.activeSession, ...this.sessions];
+      await this.refreshResults();
+      this.startPolling();
+      if (this.cameraSource === 'mobile') {
+        this.startMobileFrameUpload();
+      }
+      this.notice = 'Attendance session started.';
+    } catch (error) {
+      if (error instanceof AuthApiError && error.status === 503) {
+        this.cameraSource = 'mobile';
+        this.cameraAvailability = {
+          camera_id: this.selectedCameraId,
+          online: false,
+          message: 'Classroom camera is unavailable. Use this device instead.',
+        };
+        await this.startMobilePreview();
+      }
+      this.showError(error, 'Could not start the attendance session.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  async stopSession(): Promise<void> {
+    if (!this.activeSession) return;
+    this.error = '';
+    this.notice = '';
+    try {
+      this.activeSession = await this.auth.stopTeacherSession(
+        this.activeSession.id,
+      );
+      this.sessions = this.sessions.map((session) =>
+        session.id === this.activeSession?.id ? this.activeSession : session,
+      );
+      await this.refreshResults();
+      this.stopPolling();
+      this.stopMobileFrameUpload();
+      this.stopMobilePreview();
+      this.notice = 'Attendance session stopped.';
+    } catch (error) {
+      this.showError(error, 'Could not stop the attendance session.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  async markPresent(studentId: string): Promise<void> {
+    if (!this.activeSession) return;
+    this.error = '';
+    this.notice = '';
+    try {
+      await this.auth.markManualAttendance(this.activeSession.id, studentId);
+      await this.refreshResults();
+      this.notice = 'Student marked present.';
+    } catch (error) {
+      this.showError(error, 'Could not record attendance.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  exit(): void {
+    this.stopPolling();
+    this.stopMobileFrameUpload();
+    this.stopMobilePreview();
+    this.onExit.emit();
+  }
+
+  private async loadCameras(): Promise<void> {
+    this.error = '';
+    this.cameras = [];
+    this.selectedCameraId = '';
+    this.cameraAvailability = null;
+    if (!this.selectedClass || !this.selectedSemester) return;
+    try {
+      this.cameras = await this.auth.listTeacherCameras(
+        this.selectedClass,
+        this.selectedSemester,
+      );
+      this.selectedCameraId = this.cameras[0]?.id ?? '';
+    } catch (error) {
+      this.showError(error, 'Could not load assigned classroom cameras.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private async refreshResults(): Promise<void> {
+    if (!this.activeSession) return;
+    try {
+      const sessionId = this.activeSession.id;
+      const [results, sessions] = await Promise.all([
+        this.auth.sessionResults(sessionId),
+        this.auth.listSessions(),
+      ]);
+      this.results = results;
+      this.sessions = sessions;
+      const updatedSession = sessions.find((session) => session.id === sessionId);
+      if (updatedSession) {
+        this.activeSession = updatedSession;
+        if (!updatedSession.active) {
+          this.stopPolling();
+          this.stopMobileFrameUpload();
+          this.stopMobilePreview();
+        }
+      }
+    } catch (error) {
+      this.showError(error, 'Could not refresh the class roster.');
+    } finally {
+      this.changeDetector.markForCheck();
+    }
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    this.refreshHandle = setInterval(() => {
+      void this.refreshResults();
+    }, 5000);
+  }
+
+  private stopPolling(): void {
+    if (this.refreshHandle !== null) {
+      clearInterval(this.refreshHandle);
+      this.refreshHandle = null;
+    }
+  }
+
+  private async startMobilePreview(): Promise<boolean> {
+    if (this.mobileStream) {
+      const attached = await this.attachMobilePreview();
+      if (!attached) this.stopMobilePreview();
+      return attached;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.error = 'This browser does not support camera access.';
+      this.changeDetector.markForCheck();
+      return false;
+    }
+    try {
+      this.mobileStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      this.changeDetector.markForCheck();
+      if (!(await this.attachMobilePreview())) {
+        this.stopMobilePreview();
+        return false;
+      }
+      this.error = '';
+      this.changeDetector.markForCheck();
+      return true;
+    } catch (error) {
+      this.stopMobilePreview();
+      this.showError(error, 'Camera access was denied or unavailable.');
+      return false;
+    }
+  }
+
+  private async attachMobilePreview(): Promise<boolean> {
+    if (!this.mobileStream || !this.mobileVideo?.nativeElement) return true;
+    this.mobileVideo.nativeElement.srcObject = this.mobileStream;
+    try {
+      await this.mobileVideo.nativeElement.play();
+      return true;
+    } catch (error) {
+      this.showError(error, 'Could not start the mobile camera preview.');
+      return false;
+    }
+  }
+  private stopMobilePreview(): void {
+    this.stopMobileFrameUpload();
+    this.mobileStream?.getTracks().forEach((track) => track.stop());
+    this.mobileStream = null;
+    if (this.mobileVideo?.nativeElement) {
+      this.mobileVideo.nativeElement.srcObject = null;
+    }
+  }
+
+  private startMobileFrameUpload(): void {
+    this.stopMobileFrameUpload();
+    void this.uploadMobileFrame();
+    this.mobileFrameHandle = setInterval(() => {
+      void this.uploadMobileFrame();
+    }, 1000);
+  }
+
+  private async uploadMobileFrame(): Promise<void> {
+    const session = this.activeSession;
+    const video = this.mobileVideo?.nativeElement;
+    if (
+      this.uploadingMobileFrame ||
+      !session?.active ||
+      !this.mobileStream ||
+      !video?.videoWidth ||
+      !video.videoHeight
+    ) {
+      return;
+    }
+    this.uploadingMobileFrame = true;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    try {
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Could not capture a camera frame.');
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      await this.auth.submitMobileCameraFrame(
+        session.id,
+        canvas.toDataURL('image/jpeg', 0.7),
+      );
+    } catch (error) {
+      this.stopMobileFrameUpload();
+      this.showError(error, 'Could not send camera frames for attendance.');
+    } finally {
+      this.uploadingMobileFrame = false;
+    }
+  }
+
+  private stopMobileFrameUpload(): void {
+    if (this.mobileFrameHandle !== null) {
+      clearInterval(this.mobileFrameHandle);
+      this.mobileFrameHandle = null;
+    }
+  }
+
+  private showError(error: unknown, fallback: string): void {
+    this.error = error instanceof Error ? error.message : fallback;
+    this.changeDetector.markForCheck();
+  }
+}

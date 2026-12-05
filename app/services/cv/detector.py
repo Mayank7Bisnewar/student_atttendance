@@ -18,7 +18,12 @@ class FaceDetector:
         try:
             cv2: Any = importlib.import_module("cv2")
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            classifier = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-            return [FaceBox(int(x), int(y), int(width), int(height)) for x, y, width, height in classifier.detectMultiScale(gray)]
+            classifier = cv2.CascadeClassifier(
+                cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+            )
+            return [
+                FaceBox(int(x), int(y), int(width), int(height))
+                for x, y, width, height in classifier.detectMultiScale(gray)
+            ]
         except Exception:
             return []

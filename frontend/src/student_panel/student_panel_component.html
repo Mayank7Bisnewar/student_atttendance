@@ -1,0 +1,143 @@
+<section class="student-dashboard" aria-labelledby="student-title">
+    <header class="student-header">
+        <div><p class="eyebrow">My workspace</p><h1 id="student-title">Your attendance</h1><p>Review your class record and face enrollment status.</p></div>
+        <button type="button" class="secondary exit-button" (click)="exit()">Sign out</button>
+    </header>
+    <section class="attendance-section" aria-labelledby="attendance-title">
+        <div class="section-header"><div><h2 id="attendance-title">Attendance overview</h2><p>Your recorded attendance for the selected academic period.</p></div>
+            <label class="period-select">Academic period
+                <select id="attendance-period" name="attendancePeriod" [(ngModel)]="selectedPeriodId" (ngModelChange)="selectPeriod($event)">
+                    <option value="">All available dates</option>
+                    @for (period of calendarItems; track period.id) {
+                        <option [value]="period.id">{{ period.name }} ({{ period.starts_on }} to {{ period.ends_on }})</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <div class="attendance-summary">
+            <div class="percentage-ring"><strong>{{ attendancePercentage }}<small>%</small></strong></div>
+            <div><strong>Attendance rate</strong><p>{{ completedAttendance.length }} completed class{{ completedAttendance.length === 1 ? '' : 'es' }} in this period</p></div>
+            <span class="summary-label">Based on completed sessions</span>
+        </div>
+        @if (attendance.length) {
+            <div class="attendance-table-wrap">
+                <table>
+                    <thead><tr><th>Date</th><th>Time</th><th>Class</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @for (record of attendance; track record.session_id) {
+                            <tr>
+                                <td>{{ record.date }}</td>
+                                <td>{{ record.starts_at | date:'shortTime' }}–{{ record.ends_at | date:'shortTime' }}</td>
+                                <td>{{ record.subject }}</td>
+                                <td><span class="status-pill" [class.present]="record.status === 'present'" [class.absent]="record.status === 'absent'" [class.pending]="record.status === 'pending'">{{ record.status | titlecase }}</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        } @else {
+            <p>No attendance sessions found for this period.</p>
+        }
+    </section>
+
+    @if (enrolled) {
+        <section class="enrollment-status" role="status"><span class="status-check" aria-hidden="true">✓</span><div><strong>Face enrollment complete</strong><p>Your face enrollment is ready for attendance sessions.</p></div></section>
+    } @else {
+        <section aria-labelledby="enrollment-title" class="enrollment">
+            <div class="section-header"><div><p class="eyebrow">Account setup</p><h2 id="enrollment-title">Set up face recognition</h2></div><span class="setup-tag">5-step camera check</span></div>
+            <p>Follow the on-screen photo guide and keep only your face inside the oval. Lighting is checked continuously, and the server checks that each photo contains one clear face. Preview each still and retake it before continuing. Complete the challenge within five minutes.</p>
+            <p>The short-lived challenge and captured images are sent to the attendance server. Images are saved only after all five steps pass and enrollment completes. Suspected duplicate faces are blocked for administrator review.</p>
+
+            <div class="camera-stage" [class.active]="cameraActive">
+                <video
+                    #camera
+                    class="enrollment-camera"
+                    [hidden]="!cameraActive"
+                    autoplay
+                    playsinline
+                    muted
+                    aria-label="Live camera preview for face enrollment"
+                ></video>
+                @if (cameraActive) {
+                    <div class="face-oval" [class.good-light]="lightingState() === 'ready'" aria-hidden="true"><span>Keep face inside</span></div>
+                }
+            </div>
+            @if (cameraActive) {
+                <div class="lighting-feedback" [class.ready]="lightingState() === 'ready'" [class.dim]="lightingState() === 'dim'" [class.overexposed]="lightingState() === 'overexposed'" role="status" aria-live="polite">
+                    <span class="lighting-dot"></span>
+                    <span><strong>{{ lightingState() === 'ready' ? 'Lighting is good' : 'Lighting check' }}</strong><small>{{ lightingMessage }}</small></span>
+                </div>
+                <p class="guide-note">Green confirms the center frame is well lit. Keep the lighting indicator green before taking each still; one-face detection is checked when you accept it.</p>
+            }
+
+            @if (!challengeId) {
+                <button type="button" (click)="startEnrollment()" [disabled]="busy">
+                    {{ busy ? 'Starting camera…' : 'Start guided camera capture' }}
+                </button>
+            } @else if (currentStep < 5) {
+                <div class="pose-guide" role="status" aria-live="polite">
+                    <span class="pose-arrow" aria-hidden="true">{{ poseIcon }}</span>
+                    <span class="pose-copy"><small>STEP {{ currentStep + 1 }} OF 5</small><strong>{{ currentDirection }}</strong><span>Move slowly, then hold still for capture.</span></span>
+                </div>
+                <div class="capture-progress" aria-label="Capture progress">
+                    @for (pose of challengePoses; track pose) {
+                        <span [class.complete]="$index < currentStep" [class.current]="$index === currentStep"></span>
+                    }
+                </div>
+                @if (pendingPhoto) {
+                    <img
+                        class="pending-photo-preview"
+                        [src]="pendingPhoto"
+                        [alt]="'Preview for ' + currentDirection"
+                    >
+                    <div class="capture-actions">
+                        <button type="button" class="restart-button" (click)="retakePhoto()" [disabled]="photoChecking">
+                            Retake photo
+                        </button>
+                        <button type="button" class="capture-button" (click)="acceptPhoto()" [disabled]="busy || photoChecking">
+                            @if (photoChecking) { <span class="checking-spinner" aria-hidden="true"></span> }
+                            {{ photoChecking ? 'Checking face…' : 'Use this photo' }}
+                        </button>
+                    </div>
+                } @else {
+                    <button
+                        type="button"
+                        class="capture-button"
+                        (click)="capturePose()"
+                        [disabled]="busy || photoChecking || !cameraActive || lightingState() !== 'ready'"
+                    >
+                        @if (photoChecking) { <span class="checking-spinner" aria-hidden="true"></span> }
+                        {{ photoChecking ? 'Capturing photo…' : 'Capture photo' }}
+                    </button>
+                }
+            } @else {
+                <p role="status">All five photos are ready. Review the captures before submitting.</p>
+                <button type="button" (click)="enroll()" [disabled]="!canSubmitPhotos">
+                    {{ busy ? 'Saving enrollment…' : 'Submit enrollment' }}
+                </button>
+            }
+
+            @if (challengeId) {
+                <ol class="captured-poses">
+                    @for (pose of completedPoses; track pose) {
+                        <li>
+                            <strong>{{ photoDirections[pose] }}</strong>
+                            <img
+                                class="photo-preview"
+                                [src]="capturedPhotos[pose]"
+                                [alt]="'Accepted capture: ' + photoDirections[pose]"
+                            >
+                        </li>
+                    }
+                </ol>
+                <button type="button" class="restart-button" (click)="restartEnrollment()" [disabled]="busy || photoChecking">
+                    Restart capture
+                </button>
+            }
+            @if (error) { <p class="student-error capture-error" role="alert">{{ error }}</p> }
+
+            <p class="liveness-note">The photo checks do not verify identity or liveness. Capture with the student present and have staff confirm identity; do not treat these photos alone as proof of attendance.</p>
+        </section>
+    }
+    @if (error && enrolled) { <p role="alert" class="student-error">{{ error }}</p> }
+</section>

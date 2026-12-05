@@ -1,0 +1,25 @@
+<section class="staff-page">
+    <button type="button" (click)="back()">Back</button>
+    <h2>Manage department heads</h2>
+    <form (ngSubmit)="save()">
+        <label>Name <input name="name" [(ngModel)]="name" required></label>
+        <label>School email <input type="email" name="email" [(ngModel)]="email" required></label>
+        <label>Assigned department <input name="department" [(ngModel)]="department" required></label>
+        <button type="submit">{{ editingId ? 'Save changes' : 'Add HOD' }}</button>
+        <button type="button" (click)="clear()">Clear</button>
+    </form>
+    @if (error) { <p role="alert">{{ error }}</p> }
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Name</th><th>Email</th><th>Department</th><th>Actions</th></tr></thead>
+            <tbody>
+                @for (hod of hods; track hod.id) {
+                    <tr>
+                        <td>{{ hod.name }}</td><td>{{ hod.email }}</td><td>{{ hod.department }}</td>
+                        <td><button type="button" (click)="edit(hod)">Edit</button><button type="button" (click)="delete(hod)">Remove</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>

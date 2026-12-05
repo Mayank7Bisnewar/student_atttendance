@@ -1,20 +1,58 @@
-from fastapi import APIRouter, HTTPException, Request
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from app.core.security import create_access_token, verify_password
-
-router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
-
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str = Field(min_length=1)
+from app.core.firebase_auth import current_account, firebase_identity
+router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 
-@router.post("/token")
-async def login(request: Request, payload: LoginRequest) -> dict[str, str]:
-    teachers = request.app.state.database.collection("teachers").documents.values()
-    teacher = next((item for item in teachers if item.get("email") == payload.email), None)
-    if teacher is None or not verify_password(payload.password, teacher["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    return {"access_token": create_access_token(teacher["id"]), "token_type": "bearer"}
+class StudentRegistration(BaseModel):
+    name: str = Field(min_length=1)
+    roll_no: str = Field(min_length=1)
+    class_name: str = Field(min_length=1)
+    department: str | None = None
+
+
+def _account_response(account: dict[str, Any]) -> dict[str, Any]:
+    response = {
+        "id": account["id"],
+        "email": account["email"],
+        "name": account["name"],
+        "role": account["role"],
+    }
+    if "department" in account:
+        response["department"] = account["department"]
+    return response
+
+
+@router.get("/session")
+async def session(account: dict[str, Any] = Depends(current_account)) -> dict[str, str]:
+    return _account_response(account)
+
+
+@router.post("/register/student", status_code=status.HTTP_201_CREATED)
+async def register_student(
+    request: Request,
+    payload: StudentRegistration,
+    claims: dict[str, Any] = Depends(firebase_identity),
+) -> dict[str, str]:
+    email = claims["email"]
+    database = request.app.state.database
+    accounts = await database.find_accounts_by_email(email)
+    if accounts:
+        student = next(
+            (account for account in accounts if account.get("role") == "student"),
+            None,
+        )
+        if student is not None and len(accounts) == 1:
+            return _account_response(student)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account already exists for this email",
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Your school email has not been approved for student access",
+    )

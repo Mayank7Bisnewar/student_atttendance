@@ -1,0 +1,56 @@
+<section class="calendar-page">
+    <button type="button" (click)="back()">Back</button>
+    <h2>Academic calendar</h2>
+    <p>Set official academic-year and quarter dates, exam windows, and holidays. These dates determine the periods students can use in attendance reports.</p>
+    <form (ngSubmit)="save()">
+        <label>Event name <input name="name" [(ngModel)]="name" required></label>
+        <label>Type
+            <select name="kind" [(ngModel)]="kind">
+                <option value="academic_year">Academic year</option>
+                <option value="quarter">Quarter</option>
+                <option value="exam">Exam period</option>
+                <option value="holiday">Holiday</option>
+            </select>
+        </label>
+        <label>Starts on <input type="date" name="startsOn" [(ngModel)]="startsOn" required></label>
+        <label>Ends on <input type="date" name="endsOn" [(ngModel)]="endsOn" required></label>
+        @if (kind === 'exam') {
+            <label>Exam starts <input type="time" name="startsAt" [(ngModel)]="startsAt" required></label>
+            <label>Exam ends <input type="time" name="endsAt" [(ngModel)]="endsAt" required></label>
+        }
+        <label>Department (blank applies to all)
+            <input name="department" [(ngModel)]="department" [readonly]="!!accountDepartment">
+        </label>
+        <label class="notes">Notes / exam details <textarea name="notes" [(ngModel)]="notes" rows="3"></textarea></label>
+        <div>
+            <button type="submit">{{ editingId ? 'Save changes' : 'Add calendar event' }}</button>
+            <button type="button" (click)="clear()">Clear</button>
+        </div>
+    </form>
+    @if (error) { <p role="alert">{{ error }}</p> }
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Event</th><th>Type</th><th>Dates and times</th><th>Department</th><th>Details</th><th>Actions</th></tr></thead>
+            <tbody>
+                @for (item of items; track item.id) {
+                    <tr>
+                        <td>{{ item.name }}</td>
+                        <td>{{ item.kind }}</td>
+                        <td>
+                            {{ item.starts_on }} – {{ item.ends_on }}
+                            @if (item.starts_at && item.ends_at) { <span>({{ item.starts_at }}–{{ item.ends_at }})</span> }
+                        </td>
+                        <td>{{ item.department || 'All departments' }}</td>
+                        <td>{{ item.notes }}</td>
+                        <td>
+                            @if (!accountDepartment || item.department === accountDepartment) {
+                                <button type="button" (click)="edit(item)">Edit</button>
+                                <button type="button" (click)="delete(item)">Delete</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>

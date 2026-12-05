@@ -1,0 +1,40 @@
+<section class="faculty-page">
+    <header class="page-title-row">
+        <div class="page-heading"><p class="eyebrow">People</p><h1>Faculty management</h1><p>Maintain staff profiles and department access.</p></div>
+        <div class="page-actions"><button type="button" class="secondary" (click)="back()">Back to overview</button><button type="button" class="secondary" (click)="exit()">Sign out</button></div>
+    </header>
+
+    <section class="faculty-form-card">
+        <div class="section-title"><div><h2>{{ selectedId ? 'Edit faculty profile' : 'Add faculty member' }}</h2><p>Profile details are used for school sign-in and attendance assignments.</p></div></div>
+        <form (ngSubmit)="selectedId ? update() : save()">
+            <label>Full name<input type="text" name="tName" [(ngModel)]="tName" required placeholder="Faculty name"></label>
+            <label>School email<input type="email" name="tEmail" [(ngModel)]="tEmail" required placeholder="name@school.edu"></label>
+            <label>Mobile number<input type="tel" name="tMobNum" [(ngModel)]="tMobNum" placeholder="Phone number"></label>
+            <label>Department<input type="text" name="department" [(ngModel)]="department" [readonly]="account?.role === 'hod'" required placeholder="Department"></label>
+            <div class="form-actions"><button type="submit">{{ selectedId ? 'Save changes' : 'Add faculty member' }}</button><button type="button" class="secondary" (click)="clearForm()">Clear fields</button></div>
+        </form>
+        @if (error) { <p class="form-error" role="alert">{{ error }}</p> }
+    </section>
+
+    <section class="faculty-list-card">
+        <div class="list-header"><div><h2>Faculty directory</h2><p>{{ teachers.length }} faculty member{{ teachers.length === 1 ? '' : 's' }}</p></div><label class="faculty-search"><span aria-hidden="true">⌕</span><input name="teacherSearch" [(ngModel)]="teacherQuery" placeholder="Search faculty"></label></div>
+        @if (filteredTeachers.length) {
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>Faculty member</th><th>School email</th><th>Department</th><th>Subjects</th><th>Mobile</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        @for (teacher of filteredTeachers; track teacher.id) {
+                            <tr>
+                                <td><div class="faculty-name"><span>{{ teacher.name.slice(0, 1).toUpperCase() }}</span><strong>{{ teacher.name }}</strong></div></td>
+                                <td>{{ teacher.email }}</td><td>{{ teacher.department || '—' }}</td><td>{{ teacher.subjects.length ? teacher.subjects.join(', ') : '—' }}</td><td>{{ teacher.mobile_no || '—' }}</td>
+                                <td class="row-actions"><button type="button" class="secondary" (click)="edit(teacher)">Edit</button><button type="button" class="text-danger" (click)="delete(teacher)">Remove</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        } @else {
+            <div class="empty-state"><strong>{{ teacherQuery ? 'No matching faculty' : 'No faculty profiles yet' }}</strong><p>{{ teacherQuery ? 'Try another name, email, or department.' : 'Add a faculty profile using the form.' }}</p></div>
+        }
+    </section>
+</section>

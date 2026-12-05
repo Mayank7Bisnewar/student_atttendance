@@ -1,0 +1,76 @@
+<section class="students-page">
+    <header class="page-title-row">
+        <div class="page-heading">
+            <p class="eyebrow">People</p>
+            <h1>Student management</h1>
+            <p>Create, update, and maintain student access for your campus.</p>
+        </div>
+        <div class="page-actions">
+            <button type="button" class="secondary" (click)="back()">Back to overview</button>
+            <button type="button" class="secondary" (click)="exit()">Sign out</button>
+        </div>
+    </header>
+
+    <div class="student-layout">
+        <section class="student-form-card">
+            <div class="section-title">
+                <div><h2>{{ editIndex === -1 ? 'Add a student' : 'Edit student' }}</h2><p>Student profile and enrollment details</p></div>
+                @if (editIndex !== -1) { <span class="editing-badge">Editing</span> }
+            </div>
+            <form (ngSubmit)="editIndex === -1 ? save() : update()">
+                <div class="form-grid">
+                    <label>Enrollment number<input type="text" name="rollNo" placeholder="e.g. 24018" [(ngModel)]="rollNo" required></label>
+                    <label>Student name<input type="text" name="name" placeholder="Full name" [(ngModel)]="name" required></label>
+                    <label>Department<input type="text" name="department" placeholder="Department" [(ngModel)]="department" [readonly]="departmentLocked" required></label>
+                    <label>Class / branch<input type="text" name="branch" placeholder="e.g. Computer Science" [(ngModel)]="branch"></label>
+                    <label>Academic year<input type="text" name="year" placeholder="e.g. 2" [(ngModel)]="year"></label>
+                    <label>Semester<input type="text" name="sem" placeholder="e.g. 4" [(ngModel)]="sem"></label>
+                    <label>School email<input type="email" name="email" placeholder="name@school.edu" [(ngModel)]="email" required></label>
+                    <label>Mobile number<input type="tel" name="mobileNo" placeholder="Phone number" [(ngModel)]="mobileNo"></label>
+                    <label>Parent / guardian<input type="text" name="fatherName" placeholder="Parent or guardian name" [(ngModel)]="fatherName"></label>
+                    <label>Age<input type="number" name="age" placeholder="Age" [(ngModel)]="age"></label>
+                    <fieldset class="gender-field">
+                        <legend>Gender</legend>
+                        <label><input type="radio" name="gender" value="male" [(ngModel)]="gender"> Male</label>
+                        <label><input type="radio" name="gender" value="female" [(ngModel)]="gender"> Female</label>
+                        <label><input type="radio" name="gender" value="others" [(ngModel)]="gender"> Other</label>
+                    </fieldset>
+                    <label class="address-field">Address<input type="text" name="address" placeholder="Street address" [(ngModel)]="address"></label>
+                </div>
+                @if (error) { <p class="form-error" role="alert">{{ error }}</p> }
+                <div class="form-actions">
+                    <button type="submit">{{ editIndex === -1 ? 'Save student' : 'Update student' }}</button>
+                    <button type="button" class="secondary" (click)="clearForm()">Clear fields</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="student-list-card">
+            <div class="list-header">
+                <div><h2>Student directory</h2><p>{{ students.length }} student{{ students.length === 1 ? '' : 's' }} on record</p></div>
+                <label class="student-search"><span class="search-icon" aria-hidden="true">⌕</span><input name="studentSearch" [(ngModel)]="studentQuery" placeholder="Search name or enrollment"></label>
+            </div>
+            @if (filteredStudents.length) {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Student</th><th>Enrollment no.</th><th>Department</th><th>Semester</th><th>School email</th><th>Actions</th></tr></thead>
+                        <tbody>
+                            @for (student of filteredStudents; track student.id) {
+                                <tr>
+                                    <td><div class="student-cell"><span class="student-avatar">{{ student.name.slice(0, 1).toUpperCase() }}</span><strong>{{ student.name }}</strong></div></td>
+                                    <td>{{ student.rollNo }}</td>
+                                    <td>{{ student.department || student.branch || '—' }}</td>
+                                    <td>{{ student.sem || '—' }}</td>
+                                    <td>{{ student.email || '—' }}</td>
+                                    <td class="row-actions"><button type="button" class="secondary" (click)="edit(students.indexOf(student))">Edit</button><button type="button" class="text-danger" (click)="delete(students.indexOf(student))">Remove</button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            } @else {
+                <div class="empty-state"><span aria-hidden="true">⌕</span><strong>{{ studentQuery ? 'No matching students' : 'No students yet' }}</strong><p>{{ studentQuery ? 'Try another name, enrollment number, or email.' : 'Add a student profile using the form.' }}</p></div>
+            }
+        </section>
+    </div>
+</section>

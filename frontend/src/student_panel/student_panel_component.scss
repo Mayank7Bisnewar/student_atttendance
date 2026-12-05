@@ -1,0 +1,78 @@
+:host { display: block; min-width: 0; }
+.student-dashboard { display: grid; width: min(100%, 1320px); gap: 18px; margin: 0 auto; padding: clamp(18px, 3.2vw, 42px); }
+.student-header, .section-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.student-header { margin-bottom: 2px; }
+.student-header .eyebrow, .enrollment .eyebrow { margin: 0 0 7px; }
+.student-header h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2rem); font-weight: 690; letter-spacing: -.04em; }
+.student-header p:not(.eyebrow) { margin: 7px 0 0; font-size: .88rem; }
+.exit-button { min-height: 37px; padding: 7px 12px; font-size: .78rem; }
+.attendance-section, .enrollment { min-width: 0; padding: clamp(17px, 2.5vw, 24px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.section-header { align-items: center; margin-bottom: 18px; }
+.section-header h2 { margin: 0; font-size: 1rem; font-weight: 660; letter-spacing: -.02em; }
+.section-header p:not(.eyebrow) { margin: 5px 0 0; font-size: .78rem; }
+.period-select { display: grid; width: min(100%, 300px); gap: 6px; color: #525968; font-size: .75rem; font-weight: 600; }
+.period-select select { width: 100%; min-height: 38px; padding: 6px 9px; font-size: .78rem; }
+.attendance-summary { display: flex; min-height: 88px; align-items: center; gap: 14px; margin-bottom: 17px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
+.percentage-ring { display: grid; width: 54px; height: 54px; flex: 0 0 54px; place-items: center; border: 4px solid var(--accent-soft); border-right-color: var(--accent); border-radius: 50%; color: var(--accent); }
+.percentage-ring strong { font-size: .82rem; }
+.percentage-ring small { font-size: .58rem; }
+.attendance-summary > div:nth-child(2) strong { font-size: .81rem; }
+.attendance-summary > div:nth-child(2) p { margin: 3px 0 0; font-size: .74rem; }
+.summary-label { margin-left: auto; color: var(--muted); font-size: .7rem; }
+.attendance-table-wrap { max-width: 100%; }
+table { min-width: 560px; }
+td { vertical-align: middle; font-size: .78rem; }
+.status-pill { display: inline-flex; min-width: 67px; justify-content: center; padding: 4px 8px; border-radius: 20px; background: var(--surface-hover); color: var(--muted); font-size: .7rem; font-weight: 650; }
+.status-pill.present { background: var(--success-soft); color: var(--success); }
+.status-pill.absent { background: #fff0f1; color: var(--danger); }
+.status-pill.pending { background: #fff5e8; color: #b4771c; }
+.enrollment > p { max-width: 900px; font-size: .8rem; line-height: 1.65; }
+.setup-tag { padding: 5px 9px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: .7rem; font-weight: 650; white-space: nowrap; }
+.camera-stage { position: relative; display: none; width: min(100%, 560px); aspect-ratio: 16 / 9; overflow: hidden; margin: 16px 0 10px; border: 1px solid var(--line); border-radius: 13px; background: #121720; }
+.camera-stage.active { display: block; }
+.enrollment-camera { display: block; width: 100%; height: 100%; min-height: 0; margin: 0; background: #121720; object-fit: cover; transform: scaleX(-1); }
+.enrollment-camera[hidden] { display: none; }
+.face-oval { position: absolute; top: 50%; left: 50%; display: grid; width: 34%; max-width: 220px; height: 86%; max-height: 280px; place-items: end center; border: 2px solid rgb(255 255 255 / 82%); border-radius: 50%; background: rgb(255 255 255 / 3%); box-shadow: 0 0 0 999px rgb(12 17 26 / 20%); color: #fff; transform: translate(-50%, -50%); transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease; }
+.face-oval.good-light { border-color: #49d194; background: rgb(34 160 107 / 9%); box-shadow: 0 0 0 999px rgb(12 17 26 / 14%), 0 0 18px rgb(73 209 148 / 25%); }
+.face-oval span { margin-bottom: 9px; padding: 3px 8px; border-radius: 12px; background: rgb(12 17 26 / 75%); color: #fff; font-size: .66rem; font-weight: 600; white-space: nowrap; }
+.lighting-feedback { display: flex; width: min(100%, 560px); align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.lighting-dot { width: 9px; height: 9px; flex: 0 0 9px; margin-top: 5px; border-radius: 50%; background: #a4a9b4; }
+.lighting-feedback > span:last-child { display: grid; gap: 2px; }
+.lighting-feedback strong { font-size: .75rem; }
+.lighting-feedback small { color: var(--muted); font-size: .72rem; line-height: 1.45; }
+.lighting-feedback.ready { border-color: #cdebd9; background: #f5fbf7; }
+.lighting-feedback.ready .lighting-dot { background: var(--success); box-shadow: 0 0 0 4px rgb(34 160 107 / 12%); }
+.lighting-feedback.dim, .lighting-feedback.overexposed { border-color: #f2dfbd; background: #fffaf1; }
+.lighting-feedback.dim .lighting-dot, .lighting-feedback.overexposed .lighting-dot { background: #d8962f; }
+.guide-note { width: min(100%, 560px); margin: 7px 0 12px !important; color: var(--muted); font-size: .7rem !important; line-height: 1.5; }
+.pose-guide { display: flex; width: min(100%, 560px); align-items: center; gap: 13px; margin: 16px 0 9px; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
+.pose-arrow { display: grid; width: 43px; height: 43px; flex: 0 0 43px; place-items: center; border-radius: 11px; background: var(--accent-soft); color: var(--accent); font-size: 1.65rem; font-weight: 500; }
+.pose-copy { display: grid; gap: 3px; }
+.pose-copy small { color: var(--accent); font-size: .64rem; font-weight: 730; letter-spacing: .08em; }
+.pose-copy strong { color: var(--text); font-size: .81rem; }
+.pose-copy > span { color: var(--muted); font-size: .7rem; }
+.capture-progress { display: flex; width: min(100%, 560px); gap: 5px; margin: 0 0 11px; }
+.capture-progress span { height: 4px; flex: 1; border-radius: 4px; background: var(--line); }
+.capture-progress span.current { background: var(--accent); }
+.capture-progress span.complete { background: var(--success); }
+.capture-button { min-width: 170px; }
+.pending-photo-preview { display: block; width: min(100%, 320px); max-height: 320px; margin: 10px 0; border-radius: 9px; object-fit: contain; background: #121720; }
+.capture-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.checking-spinner { width: 14px; height: 14px; margin-right: 8px; border: 2px solid rgb(255 255 255 / 45%); border-top-color: #fff; border-radius: 50%; animation: capture-spin .7s linear infinite; }
+@keyframes capture-spin { to { transform: rotate(360deg); } }
+.captured-poses { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; padding-left: 22px; }
+.captured-poses li { min-width: 0; padding: 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: .75rem; }
+.captured-poses li strong { display: block; }
+.photo-preview { display: block; width: 82px; height: 82px; margin-top: 8px; border-radius: 8px; object-fit: cover; }
+.liveness-note { padding-top: 11px; border-top: 1px solid var(--line); color: var(--muted); font-size: .74rem !important; }
+.enrollment-status { display: flex; align-items: center; gap: 12px; padding: 17px; border: 1px solid #d8efe3; border-radius: 12px; background: #f4fbf7; }
+.status-check { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: #e0f3e9; color: var(--success); font-weight: 750; }
+.enrollment-status strong { font-size: .83rem; }
+.enrollment-status p { margin: 3px 0 0; font-size: .75rem; }
+.student-error { margin: 0; padding: 11px 13px; border: 1px solid #f3d9db; border-radius: 9px; background: #fff7f7; font-size: .8rem; }
+.capture-error { width: min(100%, 560px); margin: 10px 0 !important; }
+button { min-height: 39px; margin: 5px 5px 5px 0; padding: 8px 13px; font-size: .8rem; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+.restart-button { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+@media (max-width: 640px) { .student-dashboard { padding: 22px 14px; } .student-header, .section-header { align-items: flex-start; flex-direction: column; } .period-select { width: 100%; } .summary-label { display: none; } .attendance-summary { gap: 11px; } }
+@media (prefers-reduced-motion: reduce) { .checking-spinner { animation: none; } }

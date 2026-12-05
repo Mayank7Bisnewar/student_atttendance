@@ -39,6 +39,15 @@ testem.log
 /typings
 __screenshots__/
 
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+/data/student_faces/
+/models/*.onnx
+
 # System files
 .DS_Store
 Thumbs.db

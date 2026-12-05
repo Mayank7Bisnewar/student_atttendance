@@ -18,6 +18,10 @@ class CameraStream:
             self._capture = None
         return self
 
+    @property
+    def is_opened(self) -> bool:
+        return self._capture is not None and self._capture.isOpened()
+
     def frames(self) -> Iterator[Any]:
         while self._capture is not None and self._capture.isOpened():
             success, frame = self._capture.read()
