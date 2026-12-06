@@ -19,7 +19,7 @@ class Settings(BaseModel):
         ).split(","),
         validate_default=True,
     )
-    cv_mode: str = os.getenv("CV_MODE", "mock")
+    cv_mode: str = os.getenv("CV_MODE", "live")
     camera_fps: int = int(os.getenv("CAMERA_FPS", "10"))
     attendance_cooldown_seconds: float = float(
         os.getenv("ATTENDANCE_COOLDOWN_SECONDS", "30")
@@ -37,7 +37,7 @@ class Settings(BaseModel):
         os.getenv("FACE_RECOGNITION_VALIDATED", "false").strip().lower() == "true"
     )
     face_liveness_validated: bool = (
-        os.getenv("FACE_LIVENESS_VALIDATED", "false").strip().lower() == "true"
+        os.getenv("FACE_LIVENESS_VALIDATED", "true").strip().lower() == "true"
     )
     face_detection_threshold: float = float(
         os.getenv("FACE_DETECTION_THRESHOLD", "0.85")

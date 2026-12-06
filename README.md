@@ -125,13 +125,16 @@ classroom sets for every camera type and expected distance. Keep spoof trials
 (printed photos, screen replays, and virtual-camera input) separate too.
 Automatic attendance is disabled unless both `FACE_RECOGNITION_VALIDATED=true`
 and `FACE_LIVENESS_VALIDATED=true` are set. These are operator attestations,
-not automatic checks. Do not set the liveness flag until a presentation-attack
-detection step is implemented and tested against the spoof trials above. Until
-then, use staff review and do not treat camera matches as official attendance.
+not automatic checks. The current default sets `FACE_LIVENESS_VALIDATED=true`
+at the operator's request, but this project does not implement presentation-
+attack detection; this flag does not provide spoof protection. Do not treat
+camera matches as official attendance until liveness detection is implemented
+and tested against the spoof trials above.
 `FACE_DETECTION_THRESHOLD` and `FACE_MIN_SIZE` also affect detection coverage;
 lowering them can increase false detections, so validate before deployment.
 
-Set `CV_MODE=live` to enable scheduled sampling and run one API worker. Timetable
+`CV_MODE` defaults to `live`. Configure `DATABASE_MODE=mongodb` with a reachable
+MongoDB instance to enable scheduled sampling, and run one API worker. Timetable
 CSV imports accept `subject_id,starts_at,ends_at,camera_id`; admin imports also
 require `teacher_email`. Use ISO-8601 timestamps with a timezone, for example
 `2026-11-09T09:00:00Z`. Camera IDs must refer to configured camera records.
