@@ -118,7 +118,7 @@
           <video #mobilePreview autoplay muted playsinline aria-label="Live mobile camera preview"></video>
           <p role="status">
             @if (mobileStream) {
-              Camera is on. Frames are sent for face matching; automatic attendance still requires validated recognition and liveness settings.
+              Camera is on, but automatic face matching is disabled. Frames will not mark attendance; use the roster to mark students present manually.
             } @else {
               Allow camera access to start the live preview.
             }
@@ -132,8 +132,12 @@
       <section class="processing-status" aria-label="Attendance processing status">
         <div class="processing-title"><span class="processing-icon" aria-hidden="true">⌁</span><div><strong>Attendance processing</strong><small>Current session capabilities</small></div></div>
         <span class="processing-pill">Manual attendance</span>
-        <p>Automatic face matching remains disabled until recognition and liveness are validated. Until then, review the roster and record attendance manually.</p>
+        <p>Automatic face matching is off, but you can still start a session and mark students present manually. Student photos alone do not enable automatic recognition.</p>
       </section>
+
+      @if (!activeSession?.active && sessionSetupGuidance) {
+        <p class="helper setup-guidance" role="status">{{ sessionSetupGuidance }}</p>
+      }
 
       <div class="session-actions">
         @if (activeSession?.active) {
@@ -143,7 +147,7 @@
           <button
             type="button"
             (click)="startSession()"
-            [disabled]="!selectedCameraId || !selectedClass || !selectedSemester"
+            [disabled]="!selectedClass || !selectedSemester || (cameraSource === 'fixed' && !selectedCameraId)"
           >Start attendance</button>
         }
       </div>

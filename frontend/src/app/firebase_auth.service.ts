@@ -106,7 +106,7 @@ export interface FaceEnrollmentFlag {
   status: string;
 }
 
-export type EnrollmentPose = 'left' | 'right' | 'smile' | 'down' | 'up';
+export type EnrollmentPose = 'left' | 'right' | 'center' | 'down' | 'up';
 
 export interface EnrollmentPhoto {
   pose: EnrollmentPose;
@@ -167,7 +167,7 @@ export interface TeacherSessionStart {
   subject_id: string;
   class_name: string;
   semester: string;
-  camera_id: string;
+  camera_id: string | null;
   camera_source: 'fixed' | 'mobile';
   duration_minutes: number;
 }
@@ -206,6 +206,36 @@ export class AuthApiError extends Error {
   ) {
     super(message);
   }
+}
+
+export function formatApiErrorDetail(detail: unknown): string | undefined {
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (!Array.isArray(detail)) {
+    return undefined;
+  }
+
+  const messages = detail.flatMap((entry): string[] => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return [];
+    }
+
+    const validationError = entry as Record<string, unknown>;
+    const message = validationError['msg'];
+    if (typeof message !== 'string') {
+      return [];
+    }
+
+    const location = Array.isArray(validationError['loc'])
+      ? validationError['loc']
+          .filter((part): part is string => typeof part === 'string' && part !== 'body')
+          .join('.')
+      : '';
+    return [location ? `${location}: ${message}` : message];
+  });
+
+  return messages.length ? messages.join('; ') : undefined;
 }
 
 const firebaseApp = getApps().length
@@ -255,6 +285,10 @@ export class FirebaseAuthService {
 
   createStudent(profile: Omit<StudentAccount, 'id'>): Promise<StudentAccount> {
     return this.request<StudentAccount>('/api/v1/students', profile);
+  }
+
+  importStudents(csv: string): Promise<StudentAccount[]> {
+    return this.request<StudentAccount[]>('/api/v1/students/import', { csv });
   }
 
   myEnrollmentStatus(): Promise<{ enrolled: boolean; photo_count: number }> {
@@ -549,9 +583,10 @@ export class FirebaseAuthService {
     }
 
     if (!response.ok) {
-      const error = (await response.json()) as { detail?: string };
+      const error = (await response.json()) as { detail?: unknown };
       throw new AuthApiError(
-        error.detail ?? `Authentication request failed (${response.status}).`,
+        formatApiErrorDetail(error.detail) ??
+          `Authentication request failed (${response.status}).`,
         response.status,
       );
     }

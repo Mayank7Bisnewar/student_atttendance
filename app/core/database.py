@@ -5,10 +5,11 @@ from typing import Any
 
 try:
     from pymongo import ASCENDING, AsyncMongoClient
-    from pymongo.errors import DuplicateKeyError
+    from pymongo.errors import BulkWriteError, DuplicateKeyError
 except ImportError:  # MongoDB remains optional when using the memory adapter.
     ASCENDING = None
     AsyncMongoClient = None  # type: ignore[assignment,misc]
+    BulkWriteError = Exception
     DuplicateKeyError = Exception
 
 from app.core.config import Settings
@@ -152,6 +153,36 @@ class Database:
             await collection.insert_one(stored)
         except DuplicateKeyError as error:
             raise DuplicateRecordError from error
+
+    async def insert_many(self, name: str, documents: list[dict[str, Any]]) -> None:
+        collection = self.collection(name)
+        stored_documents = []
+        for document in documents:
+            stored = dict(document)
+            if name in ROLE_COLLECTIONS:
+                stored["role"] = ROLE_COLLECTIONS[name]
+                email = stored.get("email")
+                if email:
+                    stored["email"] = email.strip()
+                    stored["email_normalized"] = email.strip().casefold()
+            stored_documents.append(stored)
+
+        if isinstance(collection, MemoryCollection):
+            if any(document["id"] in collection.documents for document in stored_documents):
+                raise DuplicateRecordError
+            collection.documents.update(
+                {document["id"]: document for document in stored_documents}
+            )
+            return
+        try:
+            await collection.insert_many(stored_documents, ordered=True)
+        except DuplicateKeyError as error:
+            raise DuplicateRecordError from error
+        except BulkWriteError as error:
+            write_errors = (error.details or {}).get("writeErrors", [])
+            if any(item.get("code") == 11000 for item in write_errors):
+                raise DuplicateRecordError from error
+            raise
 
     async def replace(
         self, name: str, resource_id: str, document: dict[str, Any]

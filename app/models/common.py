@@ -33,6 +33,15 @@ class Student(StudentCreate, Entity):
     pass
 
 
+class TeacherStudentRoster(BaseModel):
+    id: str
+    name: str
+    roll_no: str
+    class_name: str
+    semester: str | None = None
+    status: str = "active"
+
+
 class TeacherCreate(BaseModel):
     name: str = Field(min_length=1)
     email: str = Field(min_length=1)
@@ -147,9 +156,15 @@ class TeacherSessionStart(BaseModel):
     subject_id: str = Field(min_length=1)
     class_name: str = Field(min_length=1)
     semester: str = Field(min_length=1)
-    camera_id: str = Field(min_length=1)
+    camera_id: str | None = None
     camera_source: Literal["fixed", "mobile"] = "fixed"
     duration_minutes: int = Field(default=60, ge=15, le=240)
+
+    @model_validator(mode="after")
+    def require_camera_for_fixed_source(self) -> "TeacherSessionStart":
+        if self.camera_source == "fixed" and not self.camera_id:
+            raise ValueError("Select an assigned camera for fixed-camera sessions")
+        return self
 
 
 class SessionCreate(BaseModel):

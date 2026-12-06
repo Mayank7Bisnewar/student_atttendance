@@ -6,11 +6,16 @@ import cv2
 from fastapi.testclient import TestClient
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from main import app, automatic_attendance_enabled, ensure_initial_admin
 from app.core import firebase_auth
 from app.core.config import Settings
 from app.core.database import Database
+from app.core.enrollment_protection import (
+    ENROLLMENT_REQUEST_BODY_LIMITS,
+    EnrollmentRequestBodyLimitMiddleware,
+)
 from app.api.v1.endpoints import resources as resource_endpoints
 from app.models.common import (
     AcademicCalendarItem,
@@ -29,6 +34,7 @@ from app.services.cv.recognizer import (
     ENROLLMENT_POSES,
     EnrollmentImageAnalysis,
     FaceRecognizer,
+    _enrollment_image_dimensions,
 )
 from app.services.timetable_expander import expand_timetables
 
@@ -115,7 +121,7 @@ def test_invalid_sface_model_returns_cors_503_for_enrollment_step(
     monkeypatch.setattr(cv2, "FaceRecognizerSF_create", reject_sface_model)
     with TestClient(app) as client:
         student = Student(
-            name="Asha",
+            name="Asha Reddy",
             roll_no="1",
             class_name="CSE",
             email="student@example.com",
@@ -179,6 +185,8 @@ def test_health_and_admin_student_crud(monkeypatch) -> None:
                 "roll_no": "1",
                 "class_name": "CSE",
                 "email": "asha@example.com",
+                "father_name": "Parent Name",
+                "mobile_no": "1234567890",
             },
             headers=headers,
         )
@@ -203,6 +211,14 @@ def test_health_and_admin_student_crud(monkeypatch) -> None:
             client.get(f"/api/v1/students/{student_id}", headers=headers).json()["name"]
             == "Asha Updated"
         )
+        admin_student = client.get(
+            f"/api/v1/students/{student_id}", headers=headers
+        ).json()
+        assert admin_student["father_name"] == "Parent Name"
+        assert admin_student["mobile_no"] == "1234567890"
+        admin_roster = client.get("/api/v1/students", headers=headers).json()
+        assert admin_roster[0]["father_name"] == "Parent Name"
+        assert admin_roster[0]["mobile_no"] == "1234567890"
         assert (
             client.delete(f"/api/v1/students/{student_id}", headers=headers).status_code
             == 204
@@ -217,6 +233,57 @@ def test_health_and_admin_student_crud(monkeypatch) -> None:
             headers=headers,
         )
         assert duplicate.status_code == 409
+
+
+def test_admin_student_csv_import_validates_all_rows_before_inserting(monkeypatch) -> None:
+    claims = {"email": "admin@example.com", "email_verified": True}
+    monkeypatch.setattr(
+        firebase_auth,
+        "verify_firebase_token",
+        lambda token: claims,
+    )
+    headers = {"Authorization": "Bearer firebase-test-token"}
+    csv_header = "name,roll_no,class_name,department,email,semester\n"
+    with TestClient(app) as client:
+        admin = Admin(name="Admin", email="admin@example.com")
+        client.app.state.database.collection("admins").documents[admin.id] = (
+            admin.model_dump()
+        )
+        invalid_batch = csv_header + (
+            "Asha,1,CSE,CSE,asha@example.com,2\n"
+            "Ravi,2,CSE,CSE,,2\n"
+        )
+        invalid_response = client.post(
+            "/api/v1/students/import",
+            json={"csv": invalid_batch},
+            headers=headers,
+        )
+        assert invalid_response.status_code == 422
+        assert client.get("/api/v1/students", headers=headers).json() == []
+
+        valid_response = client.post(
+            "/api/v1/students/import",
+            json={
+                "csv": csv_header
+                + "Asha,1,CSE,CSE,asha@example.com,2\n"
+                + "Ravi,2,CSE,CSE,ravi@example.com,4\n"
+            },
+            headers=headers,
+        )
+        assert valid_response.status_code == 201
+        assert [student["email"] for student in valid_response.json()] == [
+            "asha@example.com",
+            "ravi@example.com",
+        ]
+        assert [student["semester"] for student in valid_response.json()] == [
+            "2",
+            "4",
+        ]
+        claims["email"] = "asha@example.com"
+        student_session = client.get("/api/v1/auth/session", headers=headers)
+        assert student_session.status_code == 200
+        assert student_session.json()["role"] == "student"
+        assert student_session.json()["email"] == "asha@example.com"
 
 
 def test_firebase_auth_student_registration_and_admin_access(monkeypatch) -> None:
@@ -307,10 +374,25 @@ def test_teacher_can_read_but_not_manage_student_roster_or_staff(monkeypatch) ->
     )
     with TestClient(app) as client:
         teacher = Teacher(
-            name="Dr X", email="teacher@example.com", subjects=[]
+            name="Dr X", email="teacher@example.com", department="CSE", subjects=[]
         )
         client.app.state.database.collection("teachers").documents[teacher.id] = (
             teacher.model_dump()
+        )
+        student = Student(
+            name="Asha",
+            roll_no="1",
+            class_name="CSE",
+            department="CSE",
+            semester="2",
+            father_name="Parent Name",
+            gender="F",
+            age="18",
+            mobile_no="1234567890",
+            address="Private Address",
+        )
+        client.app.state.database.collection("students").documents[student.id] = (
+            student.model_dump()
         )
         headers = {"Authorization": "Bearer firebase-test-token"}
         response = client.post(
@@ -324,9 +406,20 @@ def test_teacher_can_read_but_not_manage_student_roster_or_staff(monkeypatch) ->
             headers=headers,
         )
         assert response.status_code == 403
-        assert (
-            client.get("/api/v1/students", headers=headers).status_code == 200
-        )
+        roster = client.get("/api/v1/students", headers=headers)
+        assert roster.status_code == 200
+        expected_roster = {
+            "id": student.id,
+            "name": "Asha",
+            "roll_no": "1",
+            "class_name": "CSE",
+            "semester": "2",
+            "status": "active",
+        }
+        assert roster.json() == [expected_roster]
+        assert client.get(
+            f"/api/v1/students/{student.id}", headers=headers
+        ).json() == expected_roster
         assert (
             client.post(
                 "/api/v1/teachers",
@@ -373,9 +466,32 @@ def test_hod_is_limited_to_assigned_department_and_can_manage_calendar(monkeypat
             headers=headers,
         )
         assert created_student.status_code == 201
-        assert [row["email"] for row in client.get(
-            "/api/v1/students", headers=headers
-        ).json()] == ["asha@example.com"]
+        imported_student = client.post(
+            "/api/v1/students/import",
+            json={
+                "csv": (
+                    "name,roll_no,class_name,department,email\n"
+                    "Meera,4,CSE,,meera@example.com\n"
+                )
+            },
+            headers=headers,
+        )
+        assert imported_student.status_code == 201
+        assert imported_student.json()[0]["department"] == "CSE"
+        assert client.post(
+            "/api/v1/students/import",
+            json={
+                "csv": (
+                    "name,roll_no,class_name,department,email\n"
+                    "Ravi,5,ECE,ECE,ravi-import@example.com\n"
+                )
+            },
+            headers=headers,
+        ).status_code == 403
+        assert {
+            row["email"]
+            for row in client.get("/api/v1/students", headers=headers).json()
+        } == {"asha@example.com", "meera@example.com"}
         assert client.post(
             "/api/v1/students",
             json={
@@ -585,6 +701,20 @@ def test_teacher_session_is_limited_to_assigned_class_and_camera(monkeypatch) ->
         assert unavailable.status_code == 503
         monkeypatch.setattr(resource_endpoints, "_camera_has_frame", lambda source: True)
 
+        fixed_without_camera = client.post(
+            "/api/v1/teacher/sessions",
+            json={
+                "subject_id": "CC",
+                "class_name": "CSE-A",
+                "semester": "4",
+                "camera_id": None,
+                "camera_source": "fixed",
+                "duration_minutes": 30,
+            },
+            headers=headers,
+        )
+        assert fixed_without_camera.status_code == 422
+
         started = client.post(
             "/api/v1/teacher/sessions",
             json={
@@ -621,19 +751,21 @@ def test_teacher_session_is_limited_to_assigned_class_and_camera(monkeypatch) ->
             f"/api/v1/teacher/sessions/{session_id}/stop", headers=headers
         ).status_code == 409
 
+        database.collection("cameras").documents.pop(camera.id)
         mobile = client.post(
             "/api/v1/teacher/sessions",
             json={
                 "subject_id": "CC",
                 "class_name": "CSE-A",
                 "semester": "4",
-                "camera_id": camera.id,
+                "camera_id": None,
                 "camera_source": "mobile",
                 "duration_minutes": 30,
             },
             headers=headers,
         )
         assert mobile.status_code == 201
+        assert mobile.json()["camera_id"] is None
         encoded_ok, jpeg = cv2.imencode(
             ".jpg", np.zeros((64, 64, 3), dtype=np.uint8)
         )
@@ -877,7 +1009,7 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
     with TestClient(app) as client:
         database = client.app.state.database
         student = Student(
-            name="Asha",
+            name="Asha Reddy",
             roll_no="1",
             class_name="CSE",
             email="student@example.com",
@@ -921,10 +1053,36 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
         )
         assert validation.status_code == 200
         assert validation.json()["valid"] is False
-        assert recognizer.photo_validation_calls == 1
+        prompt_mismatch = client.post(
+            "/api/v1/students/me/enrollment/challenge/step",
+            json={
+                "challenge_id": challenge["challenge_id"],
+                "step_index": 0,
+                "photo": _photo_data("does-not-match-prompt"),
+            },
+            headers=headers,
+        )
+        assert prompt_mismatch.status_code == 200
+        assert prompt_mismatch.json()["valid"] is True
+        photos = [
+            {
+                "pose": first_pose,
+                "photo": _photo_data("does-not-match-prompt"),
+            }
+        ]
+        assert recognizer.photo_validation_calls == 2
         assert recognizer.analysis_calls == 0
-        photos = []
-        for step_index, pose in enumerate(challenge["poses"]):
+        replay = client.post(
+            "/api/v1/students/me/enrollment/challenge/step",
+            json={
+                "challenge_id": challenge["challenge_id"],
+                "step_index": 0,
+                "photo": _photo_data("does-not-match-prompt"),
+            },
+            headers=headers,
+        )
+        assert replay.status_code == 409
+        for step_index, pose in enumerate(challenge["poses"][1:], start=1):
             photo = _photo_data(pose)
             step_response = client.post(
                 "/api/v1/students/me/enrollment/challenge/step",
@@ -938,17 +1096,6 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
             assert step_response.status_code == 200
             assert step_response.json()["valid"] is True
             photos.append({"pose": pose, "photo": photo})
-            if step_index == 0:
-                replay = client.post(
-                    "/api/v1/students/me/enrollment/challenge/step",
-                    json={
-                        "challenge_id": challenge["challenge_id"],
-                        "step_index": step_index,
-                        "photo": photo,
-                    },
-                    headers=headers,
-                )
-                assert replay.status_code == 409
 
         assert not (tmp_path / student.id).exists()
         tampered_photos = [dict(photo) for photo in photos]
@@ -971,11 +1118,24 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
         )
         assert response.status_code == 201
         assert response.json() == {"enrolled": True, "photo_count": 5}
-        assert database.collection("students").documents[student.id]["name"] == "Asha"
+        assert database.collection("students").documents[student.id]["name"] == (
+            "Asha Reddy"
+        )
         enrollment = database.collection("face_enrollments").documents[student.id]
         assert enrollment["student_id"] == student.id
         assert len(enrollment["embeddings"]) == 5
-        assert len(enrollment["photo_paths"]) == 5
+        photo_directory_name = enrollment["photo_paths"][0].split("/", maxsplit=1)[0]
+        photo_directory = tmp_path / photo_directory_name
+        assert photo_directory_name.startswith("asha-reddy_")
+        assert enrollment["photo_paths"] == [
+            f"{photo_directory_name}/asha-reddy_{index:03}.jpg"
+            for index in range(1, 6)
+        ]
+        assert all(
+            (tmp_path / relative_path).is_file()
+            for relative_path in enrollment["photo_paths"]
+        )
+        assert photo_directory.is_dir()
         assert (
             database.collection("face_enrollment_challenges").documents[
                 challenge["challenge_id"]
@@ -1007,6 +1167,115 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
             ).status_code
             == 403
         )
+        admin = Admin(name="Admin", email="admin@example.com")
+        database.collection("admins").documents[admin.id] = admin.model_dump()
+        claims["email"] = "admin@example.com"
+        assert client.delete(
+            f"/api/v1/students/{student.id}", headers=headers
+        ).status_code == 204
+        assert not photo_directory.exists()
+
+
+def test_enrollment_request_body_limit_is_checked_before_auth(monkeypatch) -> None:
+    path = "/api/v1/students/me/enrollment/challenge"
+    monkeypatch.setitem(ENROLLMENT_REQUEST_BODY_LIMITS, path, 1)
+    with TestClient(app) as client:
+        response = client.post(path, content=b"{}")
+    assert response.status_code == 413
+
+
+def test_enrollment_request_body_limit_catches_streamed_bodies(monkeypatch) -> None:
+    path = "/api/v1/students/me/enrollment/challenge"
+    monkeypatch.setitem(ENROLLMENT_REQUEST_BODY_LIMITS, path, 1)
+
+    async def run_middleware() -> list[dict]:
+        messages = [
+            {"type": "http.request", "body": b"{", "more_body": True},
+            {"type": "http.request", "body": b"}", "more_body": False},
+        ]
+        sent = []
+
+        async def receive():
+            return messages.pop(0)
+
+        async def send(message):
+            sent.append(message)
+
+        async def read_request(scope, receive, send):
+            while (await receive()).get("more_body", False):
+                pass
+
+        middleware = EnrollmentRequestBodyLimitMiddleware(read_request)
+        await middleware(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": path,
+                "headers": [],
+            },
+            receive,
+            send,
+        )
+        return sent
+
+    responses = asyncio.run(run_middleware())
+    assert responses[0]["status"] == 413
+
+
+def test_enrollment_photo_fields_reject_oversized_strings() -> None:
+    photo = "x" * 8_000_001
+    with pytest.raises(ValidationError):
+        resource_endpoints.StudentEnrollmentPhoto.model_validate(
+            {"pose": "left", "photo": photo}
+        )
+    with pytest.raises(ValidationError):
+        resource_endpoints.EnrollmentChallengeStep.model_validate(
+            {"challenge_id": "challenge", "step_index": 0, "photo": photo}
+        )
+
+
+def test_enrollment_requests_are_rate_limited_per_student(monkeypatch) -> None:
+    claims = {"email": "student@example.com", "email_verified": True}
+    monkeypatch.setattr(firebase_auth, "verify_firebase_token", lambda token: claims)
+    with TestClient(app) as client:
+        student = Student(
+            name="Asha",
+            roll_no="1",
+            class_name="CSE",
+            email="student@example.com",
+        )
+        client.app.state.database.collection("students").documents[student.id] = (
+            student.model_dump()
+        )
+        client.app.state.enrollment_rate_limiter.max_requests = 1
+        headers = {"Authorization": "Bearer firebase-test-token"}
+
+        assert client.post(
+            "/api/v1/students/me/enrollment/challenge", headers=headers
+        ).status_code == 200
+        limited = client.post(
+            "/api/v1/students/me/enrollment/challenge", headers=headers
+        )
+        assert limited.status_code == 429
+        assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_face_recognizer_rejects_oversized_images_before_decode() -> None:
+    oversized_png_header = (
+        b"\x89PNG\r\n\x1a\n"
+        + (13).to_bytes(4, "big")
+        + b"IHDR"
+        + (4097).to_bytes(4, "big")
+        + (1).to_bytes(4, "big")
+    )
+    with pytest.raises(ValueError, match="16 megapixels"):
+        FaceRecognizer().validate_enrollment_photo(oversized_png_header)
+
+
+def test_face_recognizer_reads_camera_jpeg_dimensions() -> None:
+    success, encoded = cv2.imencode(".jpg", np.zeros((2, 3, 3), dtype=np.uint8))
+    assert success
+    assert _enrollment_image_dimensions(encoded.tobytes()) == (3, 2)
 
 
 def test_duplicate_face_enrollment_is_flagged_and_admin_approval_allows_retry(

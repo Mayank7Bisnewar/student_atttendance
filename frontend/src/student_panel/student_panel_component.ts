@@ -39,7 +39,7 @@ export class StudentPanel implements OnInit, OnDestroy {
   readonly photoDirections: Record<EnrollmentPose, string> = {
     left: 'Turn your face slightly to your left.',
     right: 'Turn your face slightly to your right.',
-    smile: 'Look straight at the camera and smile naturally.',
+    center: 'Face the camera directly and keep your head level.',
     down: 'Lower your chin slightly.',
     up: 'Raise your chin slightly.',
   };
@@ -277,7 +277,7 @@ export class StudentPanel implements OnInit, OnDestroy {
       case 'right': return '→';
       case 'down': return '↓';
       case 'up': return '↑';
-      case 'smile': return '⌣';
+      case 'center': return '○';
       default: return '';
     }
   }

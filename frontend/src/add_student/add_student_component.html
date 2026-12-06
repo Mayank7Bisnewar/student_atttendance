@@ -50,6 +50,21 @@
                 <div><h2>Student directory</h2><p>{{ students.length }} student{{ students.length === 1 ? '' : 's' }} on record</p></div>
                 <label class="student-search"><span class="search-icon" aria-hidden="true">⌕</span><input name="studentSearch" [(ngModel)]="studentQuery" placeholder="Search name or enrollment"></label>
             </div>
+            <div class="import-tools">
+                <div>
+                    <strong>Import student roster</strong>
+                    <p>Fill the CSV template in Excel or Google Sheets, save it as CSV, then import up to 1,000 students.</p>
+                </div>
+                <div class="import-actions">
+                    <button type="button" class="secondary" (click)="downloadTemplate()">Download template</button>
+                    <input #studentCsv type="file" accept=".csv,text/csv" (change)="importStudents($event)" hidden>
+                    <button type="button" (click)="studentCsv.click()" [disabled]="importing">
+                        {{ importing ? 'Importing…' : 'Import CSV' }}
+                    </button>
+                </div>
+            </div>
+            @if (importMessage) { <p class="import-message" role="status">{{ importMessage }}</p> }
+            @if (importError) { <p class="form-error" role="alert">{{ importError }}</p> }
             @if (filteredStudents.length) {
                 <div class="table-wrap">
                     <table>

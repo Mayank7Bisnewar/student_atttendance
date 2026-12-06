@@ -10,6 +10,10 @@ from app.api.v1.endpoints.resources import router as resources_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.websockets.routes import router as websocket_router
 from app.core.config import Settings, get_settings
+from app.core.enrollment_protection import (
+    EnrollmentRateLimiter,
+    EnrollmentRequestBodyLimitMiddleware,
+)
 from app.core.database import Database, lifespan_database
 from app.models.common import Admin
 from app.services.cv.recognizer import FaceRecognizer
@@ -57,6 +61,7 @@ async def lifespan(app: FastAPI):
     async with lifespan_database(settings) as database:
         await ensure_initial_admin(database, settings)
         app.state.database = database
+        app.state.enrollment_rate_limiter = EnrollmentRateLimiter()
         app.state.settings = settings
         app.state.automatic_attendance_enabled = automatic_attendance_enabled(settings)
         app.state.face_recognizer = FaceRecognizer(
@@ -115,6 +120,7 @@ app = FastAPI(
     lifespan=lifespan,
     openapi_tags=openapi_tags,
 )
+app.add_middleware(EnrollmentRequestBodyLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in get_settings().frontend_origins],

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from math import sqrt
 from pathlib import Path
+import struct
 from threading import RLock
 from typing import Any
 
@@ -15,7 +16,9 @@ class EnrollmentImageAnalysis:
     normalized_image: bytes
 
 
-ENROLLMENT_POSES = ("left", "right", "smile", "down", "up")
+ENROLLMENT_POSES = ("left", "right", "center", "down", "up")
+MAX_ENROLLMENT_IMAGE_DIMENSION = 4096
+MAX_ENROLLMENT_IMAGE_PIXELS = 16_000_000
 
 
 def cosine_similarity(left: list[float], right: list[float]) -> float:
@@ -27,6 +30,50 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
     if not left_norm or not right_norm:
         return 0.0
     return dot / (left_norm * right_norm)
+
+
+def _enrollment_image_dimensions(image_bytes: bytes) -> tuple[int, int]:
+    if (
+        image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        and len(image_bytes) >= 24
+        and image_bytes[12:16] == b"IHDR"
+    ):
+        return struct.unpack(">II", image_bytes[16:24])
+
+    if not image_bytes.startswith(b"\xff\xd8"):
+        raise ValueError("Enrollment photos must be JPEG or PNG images")
+
+    start_of_frame_markers = {
+        0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+        0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+    }
+    offset = 2
+    while offset < len(image_bytes):
+        if image_bytes[offset] != 0xFF:
+            raise ValueError("The uploaded file is not a supported image")
+        while offset < len(image_bytes) and image_bytes[offset] == 0xFF:
+            offset += 1
+        if offset >= len(image_bytes):
+            break
+        marker = image_bytes[offset]
+        offset += 1
+        if marker in {0xDA, 0xD9}:
+            break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        if offset + 2 > len(image_bytes):
+            break
+        segment_length = int.from_bytes(image_bytes[offset : offset + 2], "big")
+        if segment_length < 2 or offset + segment_length > len(image_bytes):
+            break
+        if marker in start_of_frame_markers:
+            if segment_length < 7:
+                break
+            height = int.from_bytes(image_bytes[offset + 3 : offset + 5], "big")
+            width = int.from_bytes(image_bytes[offset + 5 : offset + 7], "big")
+            return width, height
+        offset += segment_length
+    raise ValueError("The uploaded file is not a supported image")
 
 
 class FaceRecognizer:
@@ -158,6 +205,15 @@ class FaceRecognizer:
             self._single_enrollment_face(image_bytes)
 
     def _single_enrollment_face(self, image_bytes: bytes) -> tuple[Any, Any, float]:
+        width, height = _enrollment_image_dimensions(image_bytes)
+        if (
+            width < 1
+            or height < 1
+            or width > MAX_ENROLLMENT_IMAGE_DIMENSION
+            or height > MAX_ENROLLMENT_IMAGE_DIMENSION
+            or width * height > MAX_ENROLLMENT_IMAGE_PIXELS
+        ):
+            raise ValueError("Enrollment photos must not exceed 16 megapixels")
         frame = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError("The uploaded file is not a supported image")

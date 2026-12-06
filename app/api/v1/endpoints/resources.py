@@ -3,11 +3,13 @@ import base64
 import binascii
 import csv
 import hashlib
+import re
 import secrets
+import shutil
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
-import shutil
 from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -26,6 +28,7 @@ from app.core.firebase_auth import (
     require_teacher,
     require_teacher_or_admin,
 )
+from app.core.enrollment_protection import MAX_ENROLLMENT_PHOTO_CHARS
 from app.core.database import DuplicateRecordError
 from app.models.common import (
     Attendance,
@@ -51,6 +54,7 @@ from app.models.common import (
     TeacherCameraAssignment,
     TeacherCameraAvailability,
     TeacherSessionStart,
+    TeacherStudentRoster,
     WeeklyTimetable,
     WeeklyTimetableCreate,
 )
@@ -70,8 +74,8 @@ face_enrollment_lock = asyncio.Lock()
 
 
 class StudentEnrollmentPhoto(BaseModel):
-    pose: Literal["left", "right", "smile", "down", "up"]
-    photo: str
+    pose: Literal["left", "right", "center", "down", "up"]
+    photo: str = Field(max_length=MAX_ENROLLMENT_PHOTO_CHARS)
 
 
 class StudentPhotoEnrollment(BaseModel):
@@ -88,16 +92,36 @@ class EnrollmentPhotoValidationResult(BaseModel):
 class EnrollmentChallengeStep(BaseModel):
     challenge_id: str
     step_index: int = Field(ge=0, lt=5)
-    photo: str
+    photo: str = Field(max_length=MAX_ENROLLMENT_PHOTO_CHARS)
 
 
 class EnrollmentChallenge(BaseModel):
     challenge_id: str
-    poses: list[Literal["left", "right", "smile", "down", "up"]]
+    poses: list[Literal["left", "right", "center", "down", "up"]]
     expires_at: datetime
 
 
+async def require_student_enrollment_access(
+    request: Request,
+    account: dict[str, Any] = Depends(require_student),
+) -> dict[str, Any]:
+    retry_after = await request.app.state.enrollment_rate_limiter.retry_after(
+        account["id"]
+    )
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many enrollment requests; try again later",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return account
+
+
 class TimetableUpload(BaseModel):
+    csv: str = Field(min_length=1, max_length=1_000_000)
+
+
+class StudentRosterUpload(BaseModel):
     csv: str = Field(min_length=1, max_length=1_000_000)
 
 
@@ -331,6 +355,9 @@ def register_crud(
         if collection == "students"
         else None
     )
+    response_model = (
+        model | TeacherStudentRoster if collection == "students" else model
+    )
 
     @router.post(
         path,
@@ -380,14 +407,14 @@ def register_crud(
 
     @router.get(
         path,
-        response_model=list[model],
+        response_model=list[response_model],
         response_model_exclude=response_exclude,
         tags=[tag],
     )  # type: ignore[valid-type]
     async def list_items(
         request: Request,
         account: dict[str, Any] = Depends(permission),
-    ) -> list[ModelT]:
+    ) -> list[ModelT] | list[TeacherStudentRoster]:
         resources = await _list_resources(request, collection, model)
         if account.get("role") == "hod":
             resources = [
@@ -417,11 +444,13 @@ def register_crud(
                 resource for resource in resources
                 if resource.teacher_id in teacher_ids
             ]
+        if account.get("role") == "teacher" and collection == "students":
+            return [TeacherStudentRoster(**_as_dict(resource)) for resource in resources]
         return resources
 
     @router.get(
         f"{path}/{{item_id}}",
-        response_model=model,
+        response_model=response_model,
         response_model_exclude=response_exclude,
         tags=[tag],
     )
@@ -429,7 +458,7 @@ def register_crud(
         request: Request,
         item_id: str,
         account: dict[str, Any] = Depends(permission),
-    ) -> ModelT:
+    ) -> ModelT | TeacherStudentRoster:
         resource = await _get_resource(request, collection, item_id, model)
         if account.get("role") == "hod" and (
             _department(_as_dict(resource), collection) != account.get("department")
@@ -454,6 +483,8 @@ def register_crud(
             )
             if not teacher or teacher.get("department") != account.get("department"):
                 raise HTTPException(status_code=404, detail="Resource not found")
+        if account.get("role") == "teacher" and collection == "students":
+            return TeacherStudentRoster(**_as_dict(resource))
         return resource
 
     @router.put(
@@ -558,6 +589,8 @@ def register_crud(
                 except ValueError:
                     continue
                 photo_path.unlink(missing_ok=True)
+                if photo_path.parent.parent == photo_root:
+                    shutil.rmtree(photo_path.parent, ignore_errors=True)
             shutil.rmtree(photo_root / item_id, ignore_errors=True)
 
 
@@ -642,20 +675,34 @@ async def start_teacher_session(
     account: dict[str, Any] = Depends(require_teacher),
 ) -> Session:
     database = request.app.state.database
-    teacher, camera = await _get_teacher_camera(
-        request,
-        account,
-        payload.camera_id,
-        payload.class_name,
-        payload.semester,
-    )
-    if payload.camera_source == "fixed" and not await asyncio.to_thread(
-        _camera_has_frame, camera.get("source", "0")
-    ):
+    teacher = await database.find_one("teachers", {"id": account["id"]})
+    if not teacher or not teacher.get("department"):
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Classroom camera is unavailable. Select the mobile camera to continue.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account must be assigned a department before attendance can be managed",
         )
+    camera = None
+    if payload.camera_id is not None:
+        teacher, camera = await _get_teacher_camera(
+            request,
+            account,
+            payload.camera_id,
+            payload.class_name,
+            payload.semester,
+        )
+    if payload.camera_source == "fixed":
+        if camera is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Select an assigned camera for fixed-camera sessions",
+            )
+        if not await asyncio.to_thread(
+            _camera_has_frame, camera.get("source", "0")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Classroom camera is unavailable. Select the mobile camera to continue.",
+            )
     students = await database.find_many("students")
     if not any(
         student.get("status", "active") == "active"
@@ -1216,7 +1263,7 @@ async def my_enrollment_status(
 )
 async def start_my_enrollment_challenge(
     request: Request,
-    account: dict[str, Any] = Depends(require_student),
+    account: dict[str, Any] = Depends(require_student_enrollment_access),
 ) -> EnrollmentChallenge:
     database = request.app.state.database
     enrollment = await database.find_one("face_enrollments", {"student_id": account["id"]})
@@ -1263,7 +1310,7 @@ async def start_my_enrollment_challenge(
 async def validate_my_enrollment_challenge_step(
     request: Request,
     payload: EnrollmentChallengeStep,
-    account: dict[str, Any] = Depends(require_student),
+    account: dict[str, Any] = Depends(require_student_enrollment_access),
 ) -> EnrollmentPhotoValidationResult:
     database = request.app.state.database
     challenge = await database.find_one(
@@ -1321,7 +1368,7 @@ async def validate_my_enrollment_challenge_step(
 async def enroll_my_photos(
     request: Request,
     payload: StudentPhotoEnrollment,
-    account: dict[str, Any] = Depends(require_student),
+    account: dict[str, Any] = Depends(require_student_enrollment_access),
 ) -> dict[str, Any]:
     enrollment = await request.app.state.database.find_one(
         "face_enrollments", {"student_id": account["id"]}
@@ -1340,13 +1387,16 @@ async def enroll_my_photos(
             status_code=status.HTTP_409_CONFLICT,
             detail="Enrollment challenge is unavailable; start a new capture",
         )
-    await _save_student_photos(request, account["id"], challenge, payload.photos)
+    await _save_student_photos(
+        request, account["id"], account["name"], challenge, payload.photos
+    )
     return {"enrolled": True, "photo_count": len(payload.photos)}
 
 
 async def _save_student_photos(
     request: Request,
     student_id: str,
+    student_name: str,
     challenge: dict[str, Any],
     photos: list[StudentEnrollmentPhoto],
 ) -> None:
@@ -1436,14 +1486,16 @@ async def _save_student_photos(
                     detail="This face may already be enrolled. Enrollment was blocked and flagged for administrator review.",
                 )
 
-        student_dir = photo_root / student_id
+        name_slug = _student_photo_slug(student_name)
+        student_dir_name = f"{name_slug}_{uuid4()}"
+        student_dir = photo_root / student_dir_name
         photo_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         photo_root.chmod(0o700)
         student_dir.mkdir(mode=0o700, exist_ok=False)
         relative_paths: list[str] = []
         try:
             for index, image_bytes in enumerate(normalized_photos, start=1):
-                relative_path = Path(student_id) / f"{index}.jpg"
+                relative_path = Path(student_dir_name) / f"{name_slug}_{index:03}.jpg"
                 image_path = photo_root / relative_path
                 image_path.write_bytes(image_bytes)
                 image_path.chmod(0o600)
@@ -1469,6 +1521,12 @@ async def _save_student_photos(
             raise
 
 
+def _student_photo_slug(name: str) -> str:
+    normalized_name = unicodedata.normalize("NFKC", name)
+    slug = re.sub(r"[\W_]+", "-", normalized_name, flags=re.UNICODE)
+    return slug.strip("-").lower()[:48].strip("-") or "student"
+
+
 def _decode_enrollment_photo(photo: str) -> bytes:
     if len(photo) > 8_000_000:
         raise HTTPException(status_code=413, detail="Each photo must be under 6 MB")
@@ -1486,6 +1544,153 @@ def _decode_enrollment_photo(photo: str) -> bytes:
     if len(image_bytes) > 6 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Each photo must be under 6 MB")
     return image_bytes
+
+
+@router.post(
+    "/students/import",
+    response_model=list[Student],
+    status_code=status.HTTP_201_CREATED,
+    tags=["Students"],
+)
+async def import_students(
+    request: Request,
+    payload: StudentRosterUpload,
+    account: dict[str, Any] = Depends(require_admin_or_hod),
+) -> list[Student]:
+    reader = csv.DictReader(StringIO(payload.csv))
+    if reader.fieldnames is None:
+        raise HTTPException(status_code=422, detail="CSV headers are required")
+
+    headers = [header.strip().lstrip("\ufeff") for header in reader.fieldnames]
+    reader.fieldnames = headers
+    required_headers = {"name", "roll_no", "class_name", "department", "email"}
+    allowed_headers = required_headers | {
+        "father_name",
+        "gender",
+        "age",
+        "year",
+        "semester",
+        "mobile_no",
+        "address",
+        "status",
+    }
+    if len(headers) != len(set(headers)):
+        raise HTTPException(status_code=422, detail="CSV headers must be unique")
+    if not required_headers.issubset(headers):
+        raise HTTPException(
+            status_code=422,
+            detail="CSV headers must include name, roll_no, class_name, department, email",
+        )
+    unknown_headers = set(headers) - allowed_headers
+    if unknown_headers:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown CSV columns: {', '.join(sorted(unknown_headers))}",
+        )
+
+    database = request.app.state.database
+    students: list[Student] = []
+    seen_emails: set[str] = set()
+    seen_rolls: set[tuple[str, str]] = set()
+    existing_emails: set[str] = set()
+    existing_ids: set[str] = set()
+    for existing_account in await database.find_many("accounts"):
+        existing_id = existing_account.get("id")
+        if isinstance(existing_id, str):
+            existing_ids.add(existing_id)
+        existing_email = (
+            existing_account.get("email_normalized") or existing_account.get("email")
+        )
+        if isinstance(existing_email, str):
+            existing_emails.add(existing_email.strip().casefold())
+    existing_rolls = {
+        (student.get("class_name"), student.get("roll_no"))
+        for student in await database.find_many("students")
+    }
+    for row in reader:
+        row_number = reader.line_num
+        if row_number > 1001:
+            raise HTTPException(
+                status_code=413, detail="A student import may contain at most 1000 rows"
+            )
+        if None in row:
+            raise HTTPException(
+                status_code=422, detail=f"Row {row_number}: too many CSV values"
+            )
+        row_data = {
+            key: (value or "").strip()
+            for key, value in row.items()
+            if key is not None
+        }
+        if not any(row_data.values()):
+            continue
+        if account.get("role") == "hod":
+            department = row_data.get("department") or account.get("department", "")
+            if department != account.get("department"):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Row {row_number}: you can import students only into your department",
+                )
+            row_data["department"] = department
+        missing_fields = [
+            field
+            for field in ("name", "roll_no", "class_name", "department", "email")
+            if not row_data.get(field)
+        ]
+        if missing_fields:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Row {row_number}: required values missing for {', '.join(missing_fields)}",
+            )
+        row_data["status"] = row_data.get("status") or "active"
+        row_data = {key: value or None for key, value in row_data.items()}
+        row_data["status"] = row_data["status"] or "active"
+
+        try:
+            student = Student(**row_data)
+        except ValidationError as error:
+            details = "; ".join(
+                f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+                for item in error.errors()
+            )
+            raise HTTPException(
+                status_code=422, detail=f"Row {row_number}: {details}"
+            ) from error
+
+        email = (student.email or "").strip().casefold()
+        if email in existing_emails or email in seen_emails:
+            raise HTTPException(
+                status_code=409, detail=f"Row {row_number}: duplicate student email"
+            )
+        seen_emails.add(email)
+        while student.id in existing_ids:
+            student.id = str(uuid4())
+        existing_ids.add(student.id)
+
+        roll_key = (student.class_name, student.roll_no)
+        if roll_key in existing_rolls or roll_key in seen_rolls:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Row {row_number}: duplicate class_name and roll_no",
+            )
+        seen_rolls.add(roll_key)
+        students.append(student)
+
+    if not students:
+        raise HTTPException(status_code=422, detail="CSV contains no student rows")
+
+    try:
+        await database.insert_many(
+            "students", [student.model_dump() for student in students]
+        )
+    except DuplicateRecordError as error:
+        for student in students:
+            await database.delete("students", student.id)
+        raise HTTPException(
+            status_code=409,
+            detail="A student email or class/roll number already exists",
+        ) from error
+    return students
 
 
 @router.post(

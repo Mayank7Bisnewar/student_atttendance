@@ -31,7 +31,7 @@ export class AddStudent implements OnInit {
     name = "";
     fatherName = "";
     gender = "";
-    age = "";
+    age: string | number | null = "";
     branch = "";
     department = "";
     year = "";
@@ -40,6 +40,9 @@ export class AddStudent implements OnInit {
     email = "";
     address = "";
     error = "";
+    importError = "";
+    importMessage = "";
+    importing = false;
     departmentLocked = false;
     assignedDepartment = "";
 
@@ -87,6 +90,52 @@ export class AddStudent implements OnInit {
         } catch (error) {
             this.showError(error);
         } finally {
+            this.changeDetector.markForCheck();
+        }
+    }
+
+    downloadTemplate(): void {
+        const headers = [
+            "name", "roll_no", "class_name", "department", "email",
+            "father_name", "gender", "age", "year", "semester", "mobile_no",
+            "address", "status",
+        ];
+        const file = new Blob([`${headers.join(",")}\n`], {
+            type: "text/csv;charset=utf-8",
+        });
+        const url = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "student-roster-template.csv";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url));
+    }
+
+    async importStudents(event: Event): Promise<void> {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        input.value = "";
+        this.importError = "";
+        this.importMessage = "";
+        if (!file) return;
+        if (!file.name.toLocaleLowerCase().endsWith(".csv")) {
+            this.importError = "Choose a CSV file. The template opens in Excel and Google Sheets.";
+            return;
+        }
+        if (file.size > 1_000_000) {
+            this.importError = "The CSV file must be no larger than 1 MB.";
+            return;
+        }
+
+        this.importing = true;
+        try {
+            const imported = await this.auth.importStudents(await file.text());
+            this.students = [...this.students, ...imported.map((student) => this.fromAccount(student))];
+            this.importMessage = `Imported ${imported.length} student${imported.length === 1 ? "" : "s"}.`;
+        } catch (error) {
+            this.importError = error instanceof Error ? error.message : "Student import failed.";
+        } finally {
+            this.importing = false;
             this.changeDetector.markForCheck();
         }
     }
@@ -171,7 +220,7 @@ export class AddStudent implements OnInit {
             department: this.department,
             father_name: this.fatherName,
             gender: this.gender,
-            age: this.age,
+            age: this.age === "" || this.age === null ? this.age : String(this.age),
             year: this.year,
             semester: this.sem,
             mobile_no: this.mobileNo,

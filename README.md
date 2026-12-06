@@ -28,6 +28,13 @@ enforced server-side; the frontend role panels are not access controls. Set
 `DATABASE_MODE=mongodb` to use MongoDB; `DATABASE_MODE=memory` is intended for
 tests and local mock data only. Configure `MONGODB_URL` and `DB_NAME` for the
 deployment. In-memory records are lost when the backend restarts.
+Face-enrollment requests are limited to 40 MiB per submission, with each photo
+field capped at 8,000,000 characters and decoded JPEG/PNG images capped at 16
+megapixels.
+Configure an upstream proxy with a matching body-size limit (for example,
+`client_max_body_size 40m` in Nginx). Enrollment requests are limited to 15 per
+student per 10 minutes per backend process; use a shared rate limiter when
+deploying multiple workers or replicas.
 
 MongoDB startup migration tests use an isolated temporary database. To run
 them against a disposable MongoDB instance, set `MONGODB_TEST_URL` and run
@@ -57,6 +64,21 @@ emails, IDs, or student class/roll numbers if startup reports an index conflict.
 Unique account, enrollment, student-roll, session-slot, and attendance indexes
 are created automatically.
 
+## Importing the student roster
+
+From **Students** in either the admin or HOD panel, download the CSV template,
+fill it in Excel or Google Sheets, save it as CSV, and import it. Required
+columns are `name,roll_no,class_name,department,email`; optional columns are
+`father_name,gender,age,year,semester,mobile_no,address,status`. Imports accept
+up to 1,000 rows and reject the file if a row is invalid or duplicates an
+existing email or class/roll number. HOD imports are restricted to their
+assigned department. With `DATABASE_MODE=mongodb`, imported records are saved
+to MongoDB.
+
+Students then sign in with Google using the pre-approved email in their roster
+row and complete the five-photo face enrollment from the student panel. They
+do not need staff to create a second student account or capture their photos.
+
 ## Face enrollment and attendance
 
 Student enrollment requires five clear photos. The backend uses OpenCV's YuNet
@@ -65,22 +87,29 @@ and `face_recognition_sface_2021dec.onnx` from their OpenCV Zoo model folders,
 review the model-folder license files (MIT for YuNet, Apache-2.0 for SFace), and set `FACE_DETECTOR_MODEL`
 and `FACE_RECOGNIZER_MODEL` to their paths. Do not commit the model files.
 Enrollment photos are normalized to JPEG under `FACE_PHOTO_DIR` (default
-`data/student_faces`) and excluded from API responses; embeddings are stored in
-MongoDB. Keep that directory private and backed up appropriately.
+`data/student_faces`) and excluded from API responses. MongoDB stores the
+embeddings and relative photo paths; keep the local photo directory private and
+backed up appropriately.
 Students complete enrollment from their signed-in student account using the
 browser camera; administrators and HODs cannot submit face photos on a
 student's behalf. The web app guides the student through five still captures
 and keeps its lighting check active. Students preview each photo and can retake
 it before accepting it. The server checks that each photo contains one
 sufficiently large, clear face, then stores only a digest for each accepted
-step until final submission. It verifies the submitted bytes match those steps
-before saving the five normalized photos and embeddings.
-Pose and smile are not automatically verified, and these still-photo checks
-are not liveness detection. A repeated or replayed photo can pass. Capture
-in-person with the student's consent and have staff verify identity; do not
-treat enrollment as proof of identity or liveness.
-Photos are written only after successful submission under the default
-`data/student_faces/<student-id>/` directory, which is excluded by `.gitignore`.
+step until final submission. Pose prompts guide the student but are not
+validated by the server. It verifies the submitted bytes match those steps
+before saving the five normalized photos and embeddings. These still-photo
+checks are not presentation-attack detection: a posed photo or screen replay
+may pass. Capture in-person with the student's consent and have staff verify
+identity; do not treat enrollment as proof of identity or liveness.
+Photos are written only after successful submission under a private
+`data/student_faces/<name-slug>_<unique-id>/` directory, with filenames such
+as `<name-slug>_001.jpg`. The generated directory ID keeps paths unique when
+names repeat; MongoDB links paths to each student. The directory is excluded
+by `.gitignore`. Attendance uses stored embeddings and vectorized NumPy
+matching, not repeated reads of the saved photos. Matching latency depends on
+the camera, model, hardware, and roster size; microsecond processing cannot be
+guaranteed.
 Potentially matching faces are blocked and placed in an administrator review
 queue. An administrator can reject the enrollment or approve a verified
 distinct student to retry. The comparison uses the configured face-match
@@ -120,9 +149,11 @@ holiday calendar. Deleting a rule removes its unassigned drafts but keeps
 assigned sessions and attendance history.
 
 Admins and HODs can configure classroom camera mappings from **Classroom
-cameras**. Each mapping includes a department, class, and semester. A mapping
-is still required for phone/laptop sessions; its source is ignored when the
-teacher selects a device camera. For fixed cameras, configure a backend source
+cameras**. Each mapping includes a department, class, and semester. Fixed
+cameras require an assignment. A teacher can also start a phone/laptop session
+without a camera mapping; the backend still verifies the teacher's department
+and active class roster. If a mapping is supplied for a mobile session, its
+department, class, and semester are checked. For fixed cameras, configure a backend source
 (`0` for a camera attached to the backend host, or a stream URL reachable from
 the backend). Teachers only receive the mapped camera's name and location, not
 its source URL. The teacher session screen checks a fixed camera by opening it

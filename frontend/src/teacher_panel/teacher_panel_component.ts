@@ -158,6 +158,25 @@ export class TeacherPanel implements OnInit, OnDestroy {
     return this.results.filter((result) => result.status !== 'present').length;
   }
 
+  get sessionSetupGuidance(): string {
+    if (!this.account?.department) {
+      return 'Ask an administrator to assign your department before starting attendance.';
+    }
+    if (!this.classOptions.length) {
+      return 'No active students are available. Add students to the roster first.';
+    }
+    if (!this.selectedClass) {
+      return 'Choose a class with active students.';
+    }
+    if (!this.selectedSemester) {
+      return 'Set a semester for the active students in this class.';
+    }
+    if (this.cameraSource === 'fixed' && !this.selectedCameraId) {
+      return 'No classroom camera is assigned. Select this device’s camera or ask an administrator to assign one.';
+    }
+    return '';
+  }
+
   async classChanged(): Promise<void> {
     this.selectedSemester = this.semesterOptions[0] ?? '';
     await this.loadCameras();
@@ -208,10 +227,12 @@ export class TeacherPanel implements OnInit, OnDestroy {
     if (
       !this.selectedClass ||
       !this.selectedSemester ||
-      !this.selectedCameraId ||
+      (this.cameraSource === 'fixed' && !this.selectedCameraId) ||
       !this.subject.trim()
     ) {
-      this.error = 'Choose a class, semester, and assigned camera first.';
+      this.error =
+        this.sessionSetupGuidance ||
+        'Choose a class and semester and enter a subject first.';
       return;
     }
     if (this.cameraSource === 'mobile' && !(await this.startMobilePreview())) {
@@ -235,7 +256,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
         subject_id: this.subject.trim(),
         class_name: this.selectedClass,
         semester: this.selectedSemester,
-        camera_id: this.selectedCameraId,
+        camera_id: this.selectedCameraId || null,
         camera_source: this.cameraSource,
         duration_minutes: this.durationMinutes,
       });
