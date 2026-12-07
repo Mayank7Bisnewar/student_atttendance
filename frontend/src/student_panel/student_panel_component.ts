@@ -17,6 +17,7 @@ import {
   EnrollmentPhoto,
   EnrollmentPose,
   FirebaseAuthService,
+  StudentAccount,
   StudentAttendanceRecord,
 } from '../app/firebase_auth.service';
 import { assessLighting, type LightingState } from './lighting_quality';
@@ -52,6 +53,7 @@ export class StudentPanel implements OnInit, OnDestroy {
   photoChecking = false;
   lightingState = signal<LightingState>('checking');
   enrolled = false;
+  profile: StudentAccount | null = null;
   busy = false;
   error = '';
   calendarItems: AcademicCalendarItem[] = [];
@@ -62,10 +64,12 @@ export class StudentPanel implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     try {
-      const [status, calendar] = await Promise.all([
+      const [profile, status, calendar] = await Promise.all([
+        this.auth.myProfile(),
         this.auth.myEnrollmentStatus(),
         this.auth.myAcademicCalendar(),
       ]);
+      this.profile = profile;
       this.enrolled = status.enrolled;
       this.calendarItems = calendar.filter((item) =>
         ['academic_year', 'quarter', 'exam'].includes(item.kind),

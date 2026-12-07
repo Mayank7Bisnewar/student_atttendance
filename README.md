@@ -21,8 +21,9 @@ Only school emails pre-added to a student record can access the student panel;
 admin and HOD student-management screens create and update those approved
 emails. Admins create HODs and assign each one department. HODs can manage
 students, teachers, and calendar entries only in that department. Teachers can
-start and stop attendance for an assigned class and semester, review its roster,
-and mark a listed student present, but cannot create or edit roster accounts.
+start and stop attendance for an assigned class and semester, review the
+department roster, and mark a listed student present, but cannot create or
+edit roster accounts.
 Admins and HODs configure department/class/semester camera assignments. API permissions are
 enforced server-side; the frontend role panels are not access controls. Set
 `DATABASE_MODE=mongodb` to use MongoDB; `DATABASE_MODE=memory` is intended for
@@ -68,12 +69,16 @@ are created automatically.
 
 From **Students** in either the admin or HOD panel, download the CSV template,
 fill it in Excel or Google Sheets, save it as CSV, and import it. Required
-columns are `name,roll_no,class_name,department,email`; optional columns are
+columns are `name,roll_no,department,email`; optional columns are
 `father_name,gender,age,year,semester,mobile_no,address,status`. Imports accept
 up to 1,000 rows and reject the file if a row is invalid or duplicates an
 existing email or class/roll number. HOD imports are restricted to their
-assigned department. With `DATABASE_MODE=mongodb`, imported records are saved
-to MongoDB.
+assigned department. The legacy `class_name` column is still accepted; when
+omitted, it defaults to the department. With `DATABASE_MODE=mongodb`, imported
+records are saved to MongoDB.
+
+Teacher attendance rosters include every active student in the teacher's
+department, regardless of class or semester.
 
 Students then sign in with Google using the pre-approved email in their roster
 row and complete the five-photo face enrollment from the student panel. They
@@ -134,8 +139,23 @@ and tested against the spoof trials above.
 lowering them can increase false detections, so validate before deployment.
 
 `CV_MODE` defaults to `live`. Configure `DATABASE_MODE=mongodb` with a reachable
-MongoDB instance to enable scheduled sampling, and run one API worker. Timetable
-CSV imports accept `subject_id,starts_at,ends_at,camera_id`; admin imports also
+MongoDB instance, and run one API worker for scheduled sampling. Live CV and
+MongoDB do not by themselves enable automatic attendance: both validation flags
+must be enabled. `FACE_RECOGNITION_VALIDATED` defaults to false. Do not enable
+the flags until recognition has been validated on consented classroom data;
+the liveness flag is only an operator attestation, not spoof detection.
+
+Teacher-started sessions sample the camera every 60 seconds. A student is marked
+present as soon as they match in two separate samples. Students without a
+completed face enrollment stay available for manual marking. When the teacher
+ends the session, a never-detected enrolled student is marked absent only if
+camera coverage reached at least 70% with at least two valid samples; otherwise
+the result is **Needs review**. Unconfirmed matches also need review. The teacher
+can mark a student present manually, including after an automatic absent result.
+The roster is a snapshot of the active department students when the session
+starts. Sessions end when the teacher stops them, with an eight-hour safety cap.
+
+Timetable CSV imports accept `subject_id,starts_at,ends_at,camera_id`; admin imports also
 require `teacher_email`. Use ISO-8601 timestamps with a timezone, for example
 `2026-11-09T09:00:00Z`. Camera IDs must refer to configured camera records.
 CSV rows remain one-off sessions. Admins can create a repeating schedule in the
@@ -161,21 +181,20 @@ department, class, and semester are checked. For fixed cameras, configure a back
 the backend). Teachers only receive the mapped camera's name and location, not
 its source URL. The teacher session screen checks a fixed camera by opening it
 and reading a frame; if it is unavailable, the teacher can select the device
-camera on a phone or laptop. After camera permission is granted,
-the browser sends small JPEG frames to the backend during a mobile-camera
-session. The backend keeps only the latest frames in memory for that session;
+camera on a phone or laptop. The browser selects the highest reported mobile
+camera mode up to the backend's 8-megapixel frame limit. JPEG frames are
+compressed under a 2MB upload limit and sent every five seconds. For a local
+fixed camera, the backend requests a 3840x2160 mode and uses the mode the camera
+provides; network streams keep their source resolution. The backend
+keeps only the latest frames in memory for that session;
 they are not written to disk or the database. Camera access requires HTTPS
 (localhost on the same device is allowed for development). A phone must use a
 trusted HTTPS frontend URL and be able to reach the backend over HTTPS;
 `apiBaseUrl` and `FRONTEND_ORIGINS` must use those reachable addresses.
 
-Automatic recognition and liveness remain disabled unless the validation flags
-described above are explicitly enabled. Until then, the camera preview works,
-but attendance must be marked from the roster manually.
-
-For a one-hour lecture, the worker samples 12 five-minute slots and marks
-present after six matches, with at least two matches in each third. Other
-session lengths are divided into 12 equal slots.
+Automatic recognition remains disabled unless the validation flags described
+above are enabled. Until then, the camera preview works, but attendance must be
+marked from the roster manually.
 
 Admins and HODs can add academic-year, quarter, exam-period, and holiday date
 ranges to the academic calendar. Exam entries require start and end times.
@@ -189,10 +208,13 @@ subject_id,starts_at,ends_at,camera_id,teacher_email
 CC,2026-11-09T09:00:00Z,2026-11-09T10:00:00Z,camera-1,teacher@example.com
 ```
 
-Set `FRONTEND_ORIGINS` to the frontend origin(s), then run the backend and
-frontend separately. The local defaults allow both `localhost:4200` and
-`127.0.0.1:4200`. The Angular app expects the API at `http://localhost:8000` by
-default; change `apiBaseUrl` in its environment file for another deployment.
+Run the backend on port 8000 and the frontend with `npm start`. The local
+defaults allow both `localhost:4200` and `127.0.0.1:4200`. For VS Code Dev
+Tunnels, expose the Angular dev server on port 4200; requests under `/api` are
+proxied from it to the backend at `http://localhost:8000`, so the backend does
+not need a separate public tunnel. For a deployment that calls the API directly,
+set `FRONTEND_ORIGINS` to the frontend origin(s) and configure `apiBaseUrl` in
+the frontend environment file to the reachable API URL.
 Copy `.env.example` to `.env` and replace its placeholder credentials before
 starting the backend; Uvicorn does not load that file unless `--env-file` is set.
 

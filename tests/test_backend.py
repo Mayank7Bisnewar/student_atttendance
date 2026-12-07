@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import cv2
 from fastapi.testclient import TestClient
@@ -28,6 +29,7 @@ from app.models.common import (
     Teacher,
     WeeklyTimetable,
 )
+from app.services.cv.camera_stream import CameraStream
 from app.services.cv.attendance_scheduler import AttendanceScheduler
 from app.services.cv.attendance_engine import AttendanceDebouncer, AttendanceEvidence
 from app.services.cv.recognizer import (
@@ -46,6 +48,30 @@ def test_frontend_origins_allow_localhost_loopback_aliases(monkeypatch) -> None:
         "http://localhost:4200",
         "http://127.0.0.1:4200",
     ]
+
+
+def test_local_camera_requests_high_resolution_capture(monkeypatch) -> None:
+    class Capture:
+        def __init__(self) -> None:
+            self.settings: list[tuple[int, int]] = []
+
+        def set(self, prop: int, value: int) -> None:
+            self.settings.append((prop, value))
+
+    capture = Capture()
+    cv2_stub = SimpleNamespace(
+        CAP_PROP_FRAME_WIDTH=3,
+        CAP_PROP_FRAME_HEIGHT=4,
+        VideoCapture=lambda source: capture,
+    )
+    monkeypatch.setattr(
+        "app.services.cv.camera_stream.importlib.import_module",
+        lambda name: cv2_stub,
+    )
+
+    CameraStream("0").start()
+
+    assert capture.settings == [(3, 3840), (4, 2160)]
 
 
 def _photo_data(pose: str, suffix: str = "") -> str:
@@ -243,15 +269,15 @@ def test_admin_student_csv_import_validates_all_rows_before_inserting(monkeypatc
         lambda token: claims,
     )
     headers = {"Authorization": "Bearer firebase-test-token"}
-    csv_header = "name,roll_no,class_name,department,email,semester\n"
+    csv_header = "name,roll_no,department,email,semester\n"
     with TestClient(app) as client:
         admin = Admin(name="Admin", email="admin@example.com")
         client.app.state.database.collection("admins").documents[admin.id] = (
             admin.model_dump()
         )
         invalid_batch = csv_header + (
-            "Asha,1,CSE,CSE,asha@example.com,2\n"
-            "Ravi,2,CSE,CSE,,2\n"
+            "Asha,1,CSE,asha@example.com,2\n"
+            "Ravi,2,CSE,,2\n"
         )
         invalid_response = client.post(
             "/api/v1/students/import",
@@ -265,8 +291,8 @@ def test_admin_student_csv_import_validates_all_rows_before_inserting(monkeypatc
             "/api/v1/students/import",
             json={
                 "csv": csv_header
-                + "Asha,1,CSE,CSE,asha@example.com,2\n"
-                + "Ravi,2,CSE,CSE,ravi@example.com,4\n"
+                + "Asha,1,CSE,asha@example.com,2\n"
+                + "Ravi,2,CSE,ravi@example.com,4\n"
             },
             headers=headers,
         )
@@ -278,6 +304,10 @@ def test_admin_student_csv_import_validates_all_rows_before_inserting(monkeypatc
         assert [student["semester"] for student in valid_response.json()] == [
             "2",
             "4",
+        ]
+        assert [student["class_name"] for student in valid_response.json()] == [
+            "CSE",
+            "CSE",
         ]
         claims["email"] = "asha@example.com"
         student_session = client.get("/api/v1/auth/session", headers=headers)
@@ -607,7 +637,7 @@ def test_hod_can_manage_only_department_camera_assignments(monkeypatch) -> None:
         ).status_code == 403
 
 
-def test_teacher_session_is_limited_to_assigned_class_and_camera(monkeypatch) -> None:
+def test_teacher_session_shows_department_roster_and_camera_is_class_assigned(monkeypatch) -> None:
     claims = {"email": "teacher@example.com", "email_verified": True}
     monkeypatch.setattr(
         firebase_auth,
@@ -732,11 +762,17 @@ def test_teacher_session_is_limited_to_assigned_class_and_camera(monkeypatch) ->
         results = client.get(
             f"/api/v1/sessions/{session_id}/results", headers=headers
         ).json()
-        assert {item["student_id"] for item in results} == {students[0].id}
+        assert {item["student_id"] for item in results} == {
+            student.id for student in students
+        }
         assert client.post(
             f"/api/v1/sessions/{session_id}/students/{students[1].id}/manual-attendance",
             headers=headers,
-        ).status_code == 404
+        ).status_code == 201
+        assert client.post(
+            f"/api/v1/sessions/{session_id}/students/{students[2].id}/manual-attendance",
+            headers=headers,
+        ).status_code == 201
         assert client.post(
             f"/api/v1/sessions/{session_id}/students/{students[0].id}/manual-attendance",
             headers=headers,
@@ -784,6 +820,37 @@ def test_teacher_session_is_limited_to_assigned_class_and_camera(monkeypatch) ->
         ]
         assert len(buffered_frames) == 1
         assert buffered_frames[0].shape == (64, 64, 3)
+        encoded_high_res, high_res_jpeg = cv2.imencode(
+            ".jpg", np.zeros((2800, 2800, 3), dtype=np.uint8)
+        )
+        assert encoded_high_res
+        high_res_response = client.post(
+            f"/api/v1/teacher/sessions/{mobile.json()['id']}/frames",
+            json={
+                "image": "data:image/jpeg;base64,"
+                + base64.b64encode(high_res_jpeg.tobytes()).decode("ascii")
+            },
+            headers=headers,
+        )
+        assert high_res_response.status_code == 202
+        buffered_frames = client.app.state.attendance_scheduler._mobile_frames[
+            mobile.json()["id"]
+        ]
+        assert buffered_frames[-1].shape == (2800, 2800, 3)
+
+        encoded_over_limit, over_limit_jpeg = cv2.imencode(
+            ".jpg", np.zeros((2900, 2800, 3), dtype=np.uint8)
+        )
+        assert encoded_over_limit
+        over_limit_response = client.post(
+            f"/api/v1/teacher/sessions/{mobile.json()['id']}/frames",
+            json={
+                "image": "data:image/jpeg;base64,"
+                + base64.b64encode(over_limit_jpeg.tobytes()).decode("ascii")
+            },
+            headers=headers,
+        )
+        assert over_limit_response.status_code == 422
         assert client.post(
             f"/api/v1/teacher/sessions/{mobile.json()['id']}/frames",
             json={"image": "data:image/jpeg;base64,not-valid-base64"},
@@ -840,6 +907,14 @@ def test_teacher_can_mark_only_assigned_session_attendance_manually(monkeypatch)
         database.collection("teachers").documents[teacher.id] = teacher.model_dump()
         database.collection("students").documents[student.id] = student.model_dump()
         database.collection("sessions").documents[session.id] = session.model_dump()
+        absent = Attendance(
+            session_id=session.id,
+            student_id=student.id,
+            status="absent",
+            confidence=0,
+            source="automatic",
+        )
+        database.collection("attendance").documents[absent.id] = absent.model_dump()
         headers = {"Authorization": "Bearer firebase-test-token"}
 
         assert client.post(
@@ -868,6 +943,8 @@ def test_teacher_can_mark_only_assigned_session_attendance_manually(monkeypatch)
         )
         assert response.status_code == 201
         assert response.json()["status"] == "present"
+        assert response.json()["source"] == "manual"
+        assert response.json()["marked_by"] == teacher.id
         assert client.post(
             f"/api/v1/sessions/{session.id}/students/{student.id}/manual-attendance",
             headers=headers,
@@ -1174,6 +1251,38 @@ def test_student_can_enroll_own_photos_only(monkeypatch, tmp_path) -> None:
             f"/api/v1/students/{student.id}", headers=headers
         ).status_code == 204
         assert not photo_directory.exists()
+
+
+def test_student_can_view_own_profile(monkeypatch) -> None:
+    monkeypatch.setattr(
+        firebase_auth,
+        "verify_firebase_token",
+        lambda token: {"email": "student@example.com", "email_verified": True},
+    )
+
+    with TestClient(app) as client:
+        student = Student(
+            name="Asha Reddy",
+            roll_no="1",
+            class_name="CSE",
+            department="Computing",
+            semester="3",
+            mobile_no="555-0100",
+            email="student@example.com",
+        )
+        database = client.app.state.database
+        database.collection("students").documents[student.id] = student.model_dump()
+
+        response = client.get(
+            "/api/v1/students/me/profile",
+            headers={"Authorization": "Bearer firebase-test-token"},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["id"] == student.id
+        assert response.json()["name"] == "Asha Reddy"
+        assert response.json()["department"] == "Computing"
+        assert response.json()["semester"] == "3"
 
 
 def test_enrollment_request_body_limit_is_checked_before_auth(monkeypatch) -> None:
@@ -1688,7 +1797,7 @@ def test_session_results_return_review_state_without_biometrics(monkeypatch) -> 
         assert "face_photo_paths" not in result
 
 
-def test_scheduler_marks_attendance_from_distributed_live_samples() -> None:
+def test_scheduler_marks_live_matches_and_finalizes_absent_or_review() -> None:
     class StubRecognizer:
         def embed_frame(self, frame: object) -> list[tuple[list[float], float]]:
             return [([1.0, 0.0], 0.99)]
@@ -1711,7 +1820,7 @@ def test_scheduler_marks_attendance_from_distributed_live_samples() -> None:
     async def run() -> None:
         database = Database(Settings())
         starts_at = datetime(2026, 11, 9, 9, tzinfo=timezone.utc)
-        ends_at = starts_at + timedelta(hours=1)
+        ends_at = starts_at + timedelta(hours=8)
         await database.insert(
             "sessions",
             {
@@ -1720,39 +1829,59 @@ def test_scheduler_marks_attendance_from_distributed_live_samples() -> None:
                 "starts_at": starts_at,
                 "ends_at": ends_at,
                 "camera_id": "camera-1",
+                "department": "CSE",
+                "attendance_scope": "department",
+                "roster_student_ids": ["student-1", "student-2", "student-3"],
             },
         )
         await database.insert("cameras", {"id": "camera-1", "source": "0"})
-        await database.insert(
-            "students",
-            {
-                "id": "student-1",
-                "role": "student",
-                "status": "active",
-            },
-        )
-        await database.insert(
-            "face_enrollments",
-            {
-                "id": "student-1",
-                "student_id": "student-1",
-                "embeddings": [[1.0, 0.0]] * 5,
-            },
-        )
+        for student_id in ("student-1", "student-2", "student-3"):
+            await database.insert(
+                "students",
+                {
+                    "id": student_id,
+                    "role": "student",
+                    "status": "active",
+                    "department": "CSE",
+                },
+            )
+        for student_id in ("student-1", "student-2"):
+            await database.insert(
+                "face_enrollments",
+                {
+                    "id": student_id,
+                    "student_id": student_id,
+                    "embeddings": [[1.0, 0.0]] * 5,
+                },
+            )
         scheduler = AttendanceScheduler(
             database, StubRecognizer(), automatic_attendance_enabled=True
         )
         scheduler._capture_burst = lambda source: [object()]
 
-        for slot in range(12):
-            slot_midpoint = starts_at + timedelta(minutes=slot * 5 + 2.5)
-            await scheduler.tick(slot_midpoint)
-        await scheduler.tick(ends_at)
+        await scheduler.tick(starts_at)
+        assert await database.find_many("attendance") == []
+        await scheduler.tick(starts_at + timedelta(seconds=60))
+        present = await database.find_one(
+            "attendance", {"session_id": "session-1", "student_id": "student-1"}
+        )
+        assert present is not None
+        assert present["status"] == "present"
+        assert present["confidence"] == 0.9
 
-        attendance = await database.find_many("attendance")
-        assert len(attendance) == 1
-        assert attendance[0]["student_id"] == "student-1"
-        assert attendance[0]["confidence"] == 0.9
+        session = await database.find_one("sessions", {"id": "session-1"})
+        await scheduler.finalize_session(
+            session, starts_at + timedelta(seconds=120)
+        )
+        outcomes = {
+            row["student_id"]: row["status"]
+            for row in await database.find_many("attendance")
+        }
+        assert outcomes == {
+            "student-1": "present",
+            "student-2": "absent",
+            "student-3": "review",
+        }
 
     asyncio.run(run())
 

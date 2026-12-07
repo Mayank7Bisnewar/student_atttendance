@@ -61,10 +61,11 @@ video { width: 100%; max-height: 250px; border-radius: 11px; background: #121720
 .student-status { justify-content: flex-end; }
 .student-status > span { min-width: 90px; color: #b4771c; font-size: .75rem; font-weight: 650; }
 .student-status > span.present { color: var(--success); }
+.student-status > span.absent { color: #b54747; }
 .student-status button { min-height: 34px; padding: 6px 9px; font-size: .72rem; }
 .notice, .error { margin: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: .8rem; }
 .notice { border-color: #d8efe3; background: #f4fbf7; }
 .error { border-color: #f3d9db; background: #fff7f7; }
-@media (max-width: 700px) { .teacher-workspace { padding: 22px 14px; } .workspace-header, .section-heading, .roster-list article { align-items: flex-start; flex-direction: column; } .mobile-camera { grid-template-columns: 1fr; } .monitoring-metrics { grid-template-columns: 1fr; } .monitoring-heading { align-items: flex-start; flex-direction: column; } .student-status { width: 100%; justify-content: flex-start; } }
-@media (max-width: 420px) { .processing-status { grid-template-columns: 1fr; } .processing-status p { grid-column: auto; } }
+@media (max-width: 700px) { .teacher-workspace { gap: 12px; padding: 16px 12px; } .setup-card, .roster-card, .monitoring-summary { padding: 15px 13px; } .workspace-header, .section-heading, .roster-list article { align-items: flex-start; flex-direction: column; } .fields { grid-template-columns: 1fr; gap: 10px; } input, select { min-height: 46px; font-size: 16px; } .mobile-camera { grid-template-columns: 1fr; } .mobile-camera video { max-height: 220px; } .monitoring-metrics { grid-template-columns: 1fr; } .monitoring-heading { align-items: flex-start; flex-direction: column; } .student-status { width: 100%; justify-content: flex-start; } .student-status button, .camera-status button { min-height: 44px; margin-left: 0; } .session-actions { align-items: stretch; flex-direction: column; } .session-actions button { width: 100%; min-height: 48px; } .search { width: 100%; } .search input { min-height: 46px; } }
+@media (max-width: 420px) { .processing-status { grid-template-columns: 1fr; } .processing-status p { grid-column: auto; } .student-status { align-items: stretch; flex-direction: column; } .student-status button { width: 100%; } .camera-status button { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .skeleton-line, .skeleton-block { animation: none; } }

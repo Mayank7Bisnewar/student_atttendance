@@ -158,7 +158,6 @@ class TeacherSessionStart(BaseModel):
     semester: str = Field(min_length=1)
     camera_id: str | None = None
     camera_source: Literal["fixed", "mobile"] = "fixed"
-    duration_minutes: int = Field(default=60, ge=15, le=240)
 
     @model_validator(mode="after")
     def require_camera_for_fixed_source(self) -> "TeacherSessionStart":
@@ -172,6 +171,8 @@ class SessionCreate(BaseModel):
     teacher_id: str | None = None
     camera_id: str | None = None
     department: str | None = None
+    attendance_scope: Literal["class", "department"] = "class"
+    roster_student_ids: list[str] | None = None
     class_name: str | None = None
     semester: str | None = None
     camera_source: Literal["fixed", "mobile"] = "fixed"
@@ -259,9 +260,11 @@ class WeeklyTimetable(WeeklyTimetableCreate, Entity):
 class AttendanceCreate(BaseModel):
     session_id: str
     student_id: str
-    status: str = "present"
+    status: Literal["present", "absent", "review"] = "present"
     confidence: float = Field(ge=0, le=1)
     camera_id: str | None = None
+    source: Literal["manual", "automatic"] = "manual"
+    marked_by: str | None = None
 
 
 class Attendance(AttendanceCreate, Entity):

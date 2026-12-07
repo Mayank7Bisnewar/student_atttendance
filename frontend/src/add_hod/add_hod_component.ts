@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, output } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, inject, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { FirebaseAuthService, HodAccount } from '../app/firebase_auth.service';
 
@@ -11,6 +11,7 @@ import { FirebaseAuthService, HodAccount } from '../app/firebase_auth.service';
 })
 export class AddHod implements OnInit {
   private readonly auth = inject(FirebaseAuthService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
 
   onBack = output<void>();
   onExit = output<void>();
@@ -26,6 +27,8 @@ export class AddHod implements OnInit {
       this.hods = await this.auth.listHods();
     } catch (error) {
       this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -44,6 +47,8 @@ export class AddHod implements OnInit {
       this.clear();
     } catch (error) {
       this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -62,6 +67,8 @@ export class AddHod implements OnInit {
       if (this.editingId === hod.id) this.clear();
     } catch (error) {
       this.showError(error);
+    } finally {
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -83,5 +90,6 @@ export class AddHod implements OnInit {
 
   private showError(error: unknown): void {
     this.error = error instanceof Error ? error.message : 'HOD request failed.';
+    this.changeDetector.markForCheck();
   }
 }

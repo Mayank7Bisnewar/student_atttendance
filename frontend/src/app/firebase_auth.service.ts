@@ -44,13 +44,11 @@ export interface StudentView {
   id: string;
   name: string;
   rollNo: string;
-  class_name: string;
   department?: string | null;
   email: string;
   fatherName: string;
   gender: string;
   age: string;
-  branch: string;
   year: string;
   sem: string;
   mobileNo: string;
@@ -93,7 +91,7 @@ export interface StudentAttendanceRecord {
   starts_at: string;
   ends_at: string;
   subject: string;
-  status: 'present' | 'absent' | 'pending';
+  status: 'present' | 'absent' | 'pending' | 'review';
   confidence: number;
 }
 
@@ -169,7 +167,11 @@ export interface TeacherSessionStart {
   semester: string;
   camera_id: string | null;
   camera_source: 'fixed' | 'mobile';
-  duration_minutes: number;
+}
+
+export interface AttendanceHealth {
+  mode: string;
+  automatic_attendance: 'enabled' | 'disabled';
 }
 
 export interface TimetablePeriod {
@@ -194,7 +196,7 @@ export interface AttendanceResult {
   student_id: string;
   name: string;
   roll_no: string;
-  status: 'present' | 'pending' | 'review';
+  status: 'present' | 'pending' | 'review' | 'absent';
   matched_slots: number;
   confidence: number;
 }
@@ -271,6 +273,10 @@ export class FirebaseAuthService {
     return this.request<Account>('/api/v1/auth/session');
   }
 
+  attendanceHealth(): Promise<AttendanceHealth> {
+    return this.request<AttendanceHealth>('/health');
+  }
+
   registerStudent(profile: {
     name: string;
     roll_no: string;
@@ -293,6 +299,10 @@ export class FirebaseAuthService {
 
   myEnrollmentStatus(): Promise<{ enrolled: boolean; photo_count: number }> {
     return this.request('/api/v1/students/me/enrollment');
+  }
+
+  myProfile(): Promise<StudentAccount> {
+    return this.request<StudentAccount>('/api/v1/students/me/profile');
   }
 
   startMyEnrollmentChallenge(): Promise<EnrollmentChallenge> {

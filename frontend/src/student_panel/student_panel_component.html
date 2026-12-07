@@ -1,10 +1,28 @@
 <section class="student-dashboard" aria-labelledby="student-title">
     <header class="student-header">
-        <div><p class="eyebrow">My workspace</p><h1 id="student-title">Your attendance</h1><p>Review your class record and face enrollment status.</p></div>
+        <div><p class="eyebrow">My workspace</p><h1 id="student-title">Your attendance</h1></div>
         <button type="button" class="secondary exit-button" (click)="exit()">Sign out</button>
     </header>
+    @if (profile) {
+        <details class="profile-section">
+            <summary id="profile-title">My profile</summary>
+            <dl class="profile-details">
+                <div><dt>Name</dt><dd>{{ profile.name }}</dd></div>
+                <div><dt>Email</dt><dd>{{ profile.email }}</dd></div>
+                <div><dt>Roll number</dt><dd>{{ profile.roll_no }}</dd></div>
+                <div><dt>Department</dt><dd>{{ profile.department || profile.class_name }}</dd></div>
+                @if (profile.year) { <div><dt>Year</dt><dd>{{ profile.year }}</dd></div> }
+                @if (profile.semester) { <div><dt>Semester</dt><dd>{{ profile.semester }}</dd></div> }
+                @if (profile.mobile_no) { <div><dt>Mobile</dt><dd>{{ profile.mobile_no }}</dd></div> }
+                @if (profile.father_name) { <div><dt>Father's name</dt><dd>{{ profile.father_name }}</dd></div> }
+                @if (profile.gender) { <div><dt>Gender</dt><dd>{{ profile.gender }}</dd></div> }
+                @if (profile.age) { <div><dt>Age</dt><dd>{{ profile.age }}</dd></div> }
+                @if (profile.address) { <div><dt>Address</dt><dd>{{ profile.address }}</dd></div> }
+            </dl>
+        </details>
+    }
     <section class="attendance-section" aria-labelledby="attendance-title">
-        <div class="section-header"><div><h2 id="attendance-title">Attendance overview</h2><p>Your recorded attendance for the selected academic period.</p></div>
+        <div class="section-header"><div><h2 id="attendance-title">Attendance</h2></div>
             <label class="period-select">Academic period
                 <select id="attendance-period" name="attendancePeriod" [(ngModel)]="selectedPeriodId" (ngModelChange)="selectPeriod($event)">
                     <option value="">All available dates</option>
@@ -41,12 +59,11 @@
     </section>
 
     @if (enrolled) {
-        <section class="enrollment-status" role="status"><span class="status-check" aria-hidden="true">✓</span><div><strong>Face enrollment complete</strong><p>Your face enrollment is ready for attendance sessions.</p></div></section>
+        <section class="enrollment-status" role="status"><span class="status-check" aria-hidden="true">✓</span><div><strong>Face enrollment complete</strong></div></section>
     } @else {
         <section aria-labelledby="enrollment-title" class="enrollment">
             <div class="section-header"><div><p class="eyebrow">Account setup</p><h2 id="enrollment-title">Set up face recognition</h2></div><span class="setup-tag">5-step camera check</span></div>
-            <p>Follow the on-screen photo guide and keep only your face inside the oval. Lighting is checked continuously, and the server checks that each photo contains one clear face. Preview each still and retake it before continuing. Complete the challenge within five minutes.</p>
-            <p>The short-lived challenge and captured images are sent to the attendance server. Images are saved only after all five steps pass and enrollment completes. Suspected duplicate faces are blocked for administrator review.</p>
+            <p>Complete five guided photos; they are saved after passing checks. Possible duplicate matches need staff review.</p>
 
             <div class="camera-stage" [class.active]="cameraActive">
                 <video
@@ -67,7 +84,7 @@
                     <span class="lighting-dot"></span>
                     <span><strong>{{ lightingState() === 'ready' ? 'Lighting is good' : 'Lighting check' }}</strong><small>{{ lightingMessage }}</small></span>
                 </div>
-                <p class="guide-note">Green confirms the center frame is well lit. Keep the lighting indicator green before taking each still; one-face detection is checked when you accept it.</p>
+                <p class="guide-note">Wait for good lighting before each capture.</p>
             }
 
             @if (!challengeId) {
@@ -136,7 +153,7 @@
             }
             @if (error) { <p class="student-error capture-error" role="alert">{{ error }}</p> }
 
-            <p class="liveness-note">The photo checks do not verify identity or liveness. Capture with the student present and have staff confirm identity; do not treat these photos alone as proof of attendance.</p>
+            <p class="liveness-note">Photos do not prove identity or liveness; staff must verify identity.</p>
         </section>
     }
     @if (error && enrolled) { <p role="alert" class="student-error">{{ error }}</p> }

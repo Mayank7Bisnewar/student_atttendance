@@ -14,6 +14,9 @@ class CameraStream:
         try:
             cv2: Any = importlib.import_module("cv2")
             self._capture = cv2.VideoCapture(self.source)
+            if isinstance(self.source, int):
+                self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, 3840)
+                self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 2160)
         except Exception:
             self._capture = None
         return self

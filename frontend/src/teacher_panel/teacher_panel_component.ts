@@ -21,6 +21,32 @@ import {
   TeacherCameraAvailability,
 } from '../app/firebase_auth.service';
 
+const MAX_ATTENDANCE_FRAME_PIXELS = 8_000_000;
+const MAX_ATTENDANCE_FRAME_BYTES = 2_000_000;
+const FRAME_JPEG_QUALITIES = [0.82, 0.72, 0.62, 0.52];
+
+export function fitCameraResolution(
+  maxWidth: number,
+  maxHeight: number,
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(maxWidth) ||
+    !Number.isFinite(maxHeight) ||
+    maxWidth <= 0 ||
+    maxHeight <= 0
+  ) {
+    throw new RangeError('Camera capabilities must report positive pixel dimensions.');
+  }
+  const scale = Math.min(
+    1,
+    Math.sqrt(MAX_ATTENDANCE_FRAME_PIXELS / (maxWidth * maxHeight)),
+  );
+  return {
+    width: Math.floor(maxWidth * scale),
+    height: Math.floor(maxHeight * scale),
+  };
+}
+
 @Component({
   selector: 'teacher_panel',
   standalone: true,
@@ -33,9 +59,11 @@ export class TeacherPanel implements OnInit, OnDestroy {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private refreshHandle: ReturnType<typeof setInterval> | null = null;
   private mobileFrameHandle: ReturnType<typeof setInterval> | null = null;
+  private elapsedHandle: ReturnType<typeof setInterval> | null = null;
   private startupTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
   private uploadingMobileFrame = false;
   mobileStream: MediaStream | null = null;
+  mobileCameraResolution = '';
 
   @ViewChild('mobilePreview') private mobileVideo?: ElementRef<HTMLVideoElement>;
 
@@ -52,7 +80,8 @@ export class TeacherPanel implements OnInit, OnDestroy {
   selectedCameraId = '';
   cameraSource: 'fixed' | 'mobile' = 'fixed';
   subject = 'Class attendance';
-  durationMinutes = 60;
+  automaticAttendanceEnabled = false;
+  elapsedSeconds = 0;
   search = '';
   error = '';
   notice = '';
@@ -68,11 +97,17 @@ export class TeacherPanel implements OnInit, OnDestroy {
       }
     }, 10_000);
     try {
-      [this.account, this.students, this.sessions] = await Promise.all([
+      const [account, students, sessions, attendanceHealth] = await Promise.all([
         this.auth.session(),
         this.auth.listStudents(),
         this.auth.listSessions(),
+        this.auth.attendanceHealth(),
       ]);
+      this.account = account;
+      this.students = students;
+      this.sessions = sessions;
+      this.automaticAttendanceEnabled =
+        attendanceHealth.automatic_attendance === 'enabled';
       this.selectedClass = this.classOptions[0] ?? '';
       this.selectedSemester = this.semesterOptions[0] ?? '';
       this.activeSession =
@@ -84,6 +119,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
         this.selectedSemester =
           this.activeSession.semester ?? this.selectedSemester;
         this.cameraSource = this.activeSession.camera_source ?? 'fixed';
+        if (this.activeSession.active) this.startElapsedTimer();
       }
       this.loading = false;
       this.changeDetector.markForCheck();
@@ -109,6 +145,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
       this.startupTimeoutHandle = null;
     }
     this.stopPolling();
+    this.stopElapsedTimer();
     this.stopMobileFrameUpload();
     this.stopMobilePreview();
   }
@@ -141,9 +178,10 @@ export class TeacherPanel implements OnInit, OnDestroy {
   }
 
   get filteredResults(): AttendanceResult[] {
+    const notPresent = this.results.filter((result) => result.status !== 'present');
     const query = this.search.trim().toLocaleLowerCase();
-    if (!query) return this.results;
-    return this.results.filter(
+    if (!query) return notPresent;
+    return notPresent.filter(
       (result) =>
         result.name.toLocaleLowerCase().includes(query) ||
         result.roll_no.toLocaleLowerCase().includes(query),
@@ -156,6 +194,15 @@ export class TeacherPanel implements OnInit, OnDestroy {
 
   get needsReviewCount(): number {
     return this.results.filter((result) => result.status !== 'present').length;
+  }
+
+  get elapsedTime(): string {
+    const hours = Math.floor(this.elapsedSeconds / 3600);
+    const minutes = Math.floor((this.elapsedSeconds % 3600) / 60);
+    const seconds = this.elapsedSeconds % 60;
+    return [hours, minutes, seconds]
+      .map((value) => String(value).padStart(2, '0'))
+      .join(':');
   }
 
   get sessionSetupGuidance(): string {
@@ -258,9 +305,9 @@ export class TeacherPanel implements OnInit, OnDestroy {
         semester: this.selectedSemester,
         camera_id: this.selectedCameraId || null,
         camera_source: this.cameraSource,
-        duration_minutes: this.durationMinutes,
       });
       this.sessions = [this.activeSession, ...this.sessions];
+      this.startElapsedTimer();
       await this.refreshResults();
       this.startPolling();
       if (this.cameraSource === 'mobile') {
@@ -296,6 +343,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
       );
       await this.refreshResults();
       this.stopPolling();
+      this.stopElapsedTimer();
       this.stopMobileFrameUpload();
       this.stopMobilePreview();
       this.notice = 'Attendance session stopped.';
@@ -323,6 +371,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
 
   exit(): void {
     this.stopPolling();
+    this.stopElapsedTimer();
     this.stopMobileFrameUpload();
     this.stopMobilePreview();
     this.onExit.emit();
@@ -362,6 +411,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
         this.activeSession = updatedSession;
         if (!updatedSession.active) {
           this.stopPolling();
+          this.stopElapsedTimer();
           this.stopMobileFrameUpload();
           this.stopMobilePreview();
         }
@@ -378,6 +428,28 @@ export class TeacherPanel implements OnInit, OnDestroy {
     this.refreshHandle = setInterval(() => {
       void this.refreshResults();
     }, 5000);
+  }
+
+  private startElapsedTimer(): void {
+    this.stopElapsedTimer();
+    this.updateElapsedTime();
+    this.elapsedHandle = setInterval(() => this.updateElapsedTime(), 1000);
+  }
+
+  private updateElapsedTime(): void {
+    if (!this.activeSession?.active) return;
+    this.elapsedSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - Date.parse(this.activeSession.starts_at)) / 1000),
+    );
+    this.changeDetector.markForCheck();
+  }
+
+  private stopElapsedTimer(): void {
+    if (this.elapsedHandle !== null) {
+      clearInterval(this.elapsedHandle);
+      this.elapsedHandle = null;
+    }
   }
 
   private stopPolling(): void {
@@ -399,10 +471,17 @@ export class TeacherPanel implements OnInit, OnDestroy {
       return false;
     }
     try {
+      this.error = '';
+      this.notice = '';
       this.mobileStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
         audio: false,
       });
+      await this.requestBestCameraResolution(this.mobileStream);
       this.changeDetector.markForCheck();
       if (!(await this.attachMobilePreview())) {
         this.stopMobilePreview();
@@ -416,6 +495,31 @@ export class TeacherPanel implements OnInit, OnDestroy {
       this.showError(error, 'Camera access was denied or unavailable.');
       return false;
     }
+  }
+
+  private async requestBestCameraResolution(stream: MediaStream): Promise<void> {
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+
+    try {
+      const { width, height } = track.getCapabilities();
+      const maxWidth = width?.max ?? 1920;
+      const maxHeight = height?.max ?? 1080;
+      const target = fitCameraResolution(maxWidth, maxHeight);
+      await track.applyConstraints({
+        width: { ideal: target.width },
+        height: { ideal: target.height },
+      });
+    } catch (error) {
+      this.notice = error instanceof Error
+        ? `Using the camera's default resolution: ${error.message}`
+        : 'Using the camera’s default resolution; the higher mode was unavailable.';
+    }
+
+    const settings = track.getSettings();
+    this.mobileCameraResolution = settings.width && settings.height
+      ? `${settings.width} × ${settings.height}`
+      : '';
   }
 
   private async attachMobilePreview(): Promise<boolean> {
@@ -433,6 +537,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
     this.stopMobileFrameUpload();
     this.mobileStream?.getTracks().forEach((track) => track.stop());
     this.mobileStream = null;
+    this.mobileCameraResolution = '';
     if (this.mobileVideo?.nativeElement) {
       this.mobileVideo.nativeElement.srcObject = null;
     }
@@ -443,7 +548,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
     void this.uploadMobileFrame();
     this.mobileFrameHandle = setInterval(() => {
       void this.uploadMobileFrame();
-    }, 1000);
+    }, 5000);
   }
 
   private async uploadMobileFrame(): Promise<void> {
@@ -460,7 +565,12 @@ export class TeacherPanel implements OnInit, OnDestroy {
     }
     this.uploadingMobileFrame = true;
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    const scale = Math.min(
+      1,
+      Math.sqrt(
+        MAX_ATTENDANCE_FRAME_PIXELS / (video.videoWidth * video.videoHeight),
+      ),
+    );
     canvas.width = Math.round(video.videoWidth * scale);
     canvas.height = Math.round(video.videoHeight * scale);
     try {
@@ -469,7 +579,7 @@ export class TeacherPanel implements OnInit, OnDestroy {
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
       await this.auth.submitMobileCameraFrame(
         session.id,
-        canvas.toDataURL('image/jpeg', 0.7),
+        await this.encodeAttendanceFrame(canvas),
       );
     } catch (error) {
       this.stopMobileFrameUpload();
@@ -477,6 +587,31 @@ export class TeacherPanel implements OnInit, OnDestroy {
     } finally {
       this.uploadingMobileFrame = false;
     }
+  }
+
+  private async encodeAttendanceFrame(canvas: HTMLCanvasElement): Promise<string> {
+    for (const quality of FRAME_JPEG_QUALITIES) {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (encoded) => encoded
+            ? resolve(encoded)
+            : reject(new Error('Could not encode the camera frame.')),
+          'image/jpeg',
+          quality,
+        );
+      });
+      if (blob.size <= MAX_ATTENDANCE_FRAME_BYTES) {
+        return new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Could not read the encoded camera frame.'));
+          reader.onerror = () => reject(new Error('Could not read the encoded camera frame.'));
+          reader.readAsDataURL(blob);
+        });
+      }
+    }
+    throw new Error('Camera frame exceeds the 2MB upload limit after compression.');
   }
 
   private stopMobileFrameUpload(): void {

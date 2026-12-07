@@ -1,14 +1,20 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
+import math
 from typing import Any
 
+from app.core.database import DuplicateRecordError
 from app.models.common import Attendance
-from app.services.cv.attendance_engine import ATTENDANCE_SLOT_COUNT, AttendanceEvidence
 from app.services.cv.camera_stream import CameraStream
 from app.services.cv.recognizer import FaceRecognizer
 
 logger = logging.getLogger(__name__)
+
+SAMPLE_INTERVAL_SECONDS = 60
+REQUIRED_MATCH_SAMPLES = 2
+MIN_CAMERA_COVERAGE = 0.7
+MIN_SAMPLES_FOR_ABSENCE = 2
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -30,7 +36,6 @@ class AttendanceScheduler:
         self.recognizer = recognizer
         self.poll_seconds = poll_seconds
         self.automatic_attendance_enabled = automatic_attendance_enabled
-        self._sampled: set[tuple[str, int]] = set()
         self._mobile_frames: dict[str, list[Any]] = {}
 
     def submit_mobile_frame(self, session_id: str, frame: Any) -> None:
@@ -55,39 +60,32 @@ class AttendanceScheduler:
             if current < start:
                 continue
             if current >= end:
-                await self._finalize(session, current)
+                await self._finalize(session, end)
                 continue
-            if not self.automatic_attendance_enabled:
-                continue
-
-            duration = (end - start).total_seconds()
-            slot = min(
-                ATTENDANCE_SLOT_COUNT - 1,
-                int((current - start).total_seconds() / duration * ATTENDANCE_SLOT_COUNT),
-            )
-            slot_start = start.timestamp() + duration * slot / ATTENDANCE_SLOT_COUNT
-            slot_midpoint = slot_start + duration / ATTENDANCE_SLOT_COUNT / 2
-            key = (session["id"], slot)
-            if current.timestamp() < slot_midpoint or key in self._sampled:
-                continue
-            if await self.database.find_one(
-                "attendance_slots", {"id": f"{session['id']}:{slot}"}
+            if self.automatic_attendance_enabled and self._sample_is_due(
+                session, current
             ):
-                self._sampled.add(key)
-                continue
+                await self._sample(session, current)
 
-            await self._sample(session, slot)
-            self._sampled.add(key)
+    @staticmethod
+    def _sample_is_due(session: dict[str, Any], current: datetime) -> bool:
+        last_sample = session.get("last_sample_at")
+        return last_sample is None or (
+            current - _as_utc(last_sample)
+        ).total_seconds() >= SAMPLE_INTERVAL_SECONDS
 
-    async def _sample(self, session: dict[str, Any], slot: int) -> None:
+    async def _sample(
+        self, session: dict[str, Any], sampled_at: datetime
+    ) -> None:
         camera = await self.database.find_one(
             "cameras", {"id": session.get("camera_id")}
         )
-        frames = []
         if session.get("camera_source", "fixed") == "mobile":
             frames = self._mobile_frames.pop(session["id"], [])
         elif camera is not None:
             frames = await asyncio.to_thread(self._capture_burst, camera["source"])
+        else:
+            frames = []
 
         students = await self.database.find_many("students", {"status": "active"})
         students = self._session_students(session, students)
@@ -96,24 +94,23 @@ class AttendanceScheduler:
             item["student_id"]: item for item in enrollments
         }
         gallery = {
-            student["id"]: enrollment_by_student.get(student["id"], {}).get(
-                "embeddings", []
-            )
+            student["id"]: enrollment_by_student[student["id"]]["embeddings"]
             for student in students
             if enrollment_by_student.get(student["id"], {}).get("embeddings")
         }
         prepared_gallery = self.recognizer.prepare_gallery(gallery)
         votes: dict[str, float] = {}
+        seen_in_sample: set[str] = set()
         for frame in frames:
-            seen_in_frame: set[str] = set()
             for embedding, _ in self.recognizer.embed_frame(frame):
                 student_id, confidence = self.recognizer.match_prepared(
                     embedding, prepared_gallery
                 )
-                if student_id and student_id not in seen_in_frame:
+                if student_id and student_id not in seen_in_sample:
                     votes[student_id] = max(votes.get(student_id, 0.0), confidence)
-                    seen_in_frame.add(student_id)
+                    seen_in_sample.add(student_id)
 
+        sample_number = int(session.get("sample_count", 0)) + 1
         for student_id, confidence in votes.items():
             evidence_id = f"{session['id']}:{student_id}"
             evidence = await self.database.find_one(
@@ -126,24 +123,66 @@ class AttendanceScheduler:
                     "student_id": student_id,
                     "slots": {},
                 }
-            evidence["slots"][str(slot)] = max(
-                confidence, evidence["slots"].get(str(slot), 0.0)
-            )
+            evidence["slots"][str(sample_number)] = confidence
             if await self.database.find_one("attendance_evidence", {"id": evidence_id}):
-                await self.database.replace("attendance_evidence", evidence_id, evidence)
+                await self.database.replace(
+                    "attendance_evidence", evidence_id, evidence
+                )
             else:
                 await self.database.insert("attendance_evidence", evidence)
+
+            if len(evidence["slots"]) >= REQUIRED_MATCH_SAMPLES:
+                await self._record_present(
+                    session, student_id, evidence["slots"].values(), sampled_at
+                )
 
         await self.database.insert(
             "attendance_slots",
             {
-                "id": f"{session['id']}:{slot}",
+                "id": f"{session['id']}:{sample_number}",
                 "session_id": session["id"],
-                "slot": slot,
-                "sampled_at": datetime.now(timezone.utc),
+                "slot": sample_number,
+                "sampled_at": sampled_at,
                 "frame_count": len(frames),
             },
         )
+        session["sample_count"] = sample_number
+        session["last_sample_at"] = sampled_at
+        await self.database.replace("sessions", session["id"], session)
+
+    async def _record_present(
+        self,
+        session: dict[str, Any],
+        student_id: str,
+        confidence_values: Any,
+        timestamp: datetime,
+    ) -> None:
+        existing = await self.database.find_one(
+            "attendance",
+            {"session_id": session["id"], "student_id": student_id},
+        )
+        if existing:
+            return
+        confidence = sum(float(value) for value in confidence_values) / len(
+            confidence_values
+        )
+        attendance = Attendance(
+            session_id=session["id"],
+            student_id=student_id,
+            status="present",
+            confidence=confidence,
+            camera_id=session.get("camera_id"),
+            source="automatic",
+            timestamp=timestamp,
+        )
+        try:
+            await self.database.insert("attendance", attendance.model_dump())
+        except DuplicateRecordError:
+            if await self.database.find_one(
+                "attendance",
+                {"session_id": session["id"], "student_id": student_id},
+            ) is None:
+                raise
 
     @staticmethod
     def _capture_burst(source: str) -> list[Any]:
@@ -160,41 +199,108 @@ class AttendanceScheduler:
         finally:
             stream.stop()
 
-    async def _finalize(self, session: dict[str, Any], ended_at: datetime) -> None:
+    async def _finalize(
+        self, session: dict[str, Any], ended_at: datetime
+    ) -> None:
+        if not session.get("active"):
+            return
+        start = _as_utc(session["starts_at"])
+        planned_end = _as_utc(session["ends_at"])
+        actual_end = min(_as_utc(ended_at), planned_end)
+        duration_seconds = max(0.0, (actual_end - start).total_seconds())
+        expected_samples = max(
+            1, math.ceil(duration_seconds / SAMPLE_INTERVAL_SECONDS)
+        )
+        samples = await self.database.find_many(
+            "attendance_slots", {"session_id": session["id"]}
+        )
+        valid_samples = sum(sample.get("frame_count", 0) > 0 for sample in samples)
+        coverage = valid_samples / expected_samples
+        camera_coverage_ok = (
+            valid_samples >= MIN_SAMPLES_FOR_ABSENCE
+            and coverage >= MIN_CAMERA_COVERAGE
+        )
+
         evidence_rows = await self.database.find_many(
             "attendance_evidence", {"session_id": session["id"]}
         )
         evidence_by_student = {row["student_id"]: row for row in evidence_rows}
         students = await self.database.find_many("students", {"status": "active"})
         students = self._session_students(session, students)
+        enrollment_ids = {
+            enrollment["student_id"]
+            for enrollment in await self.database.find_many("face_enrollments")
+            if enrollment.get("embeddings")
+        }
+        attendance_rows = await self.database.find_many(
+            "attendance", {"session_id": session["id"]}
+        )
+        attendance_by_student = {
+            row["student_id"]: row for row in attendance_rows
+        }
+
         for student in students:
-            row = evidence_by_student.get(student["id"])
-            if row is None:
+            student_id = student["id"]
+            current = attendance_by_student.get(student_id)
+            if current and current.get("status") == "present":
                 continue
-            evidence = AttendanceEvidence()
-            for slot_text, confidence in row.get("slots", {}).items():
-                evidence.record(int(slot_text), student["id"], float(confidence))
-            if not evidence.is_present(student["id"]):
+            if not self.automatic_attendance_enabled:
                 continue
-            if await self.database.find_one(
-                "attendance",
-                {"session_id": session["id"], "student_id": student["id"]},
-            ):
-                continue
-            slot_scores = evidence.confidence_by_slot(student["id"]).values()
+
+            evidence = evidence_by_student.get(student_id, {}).get("slots", {})
+            match_count = len(evidence)
+            if self.automatic_attendance_enabled and match_count >= REQUIRED_MATCH_SAMPLES:
+                confidence = sum(float(value) for value in evidence.values()) / match_count
+                outcome = "present"
+            elif not self.automatic_attendance_enabled or student_id not in enrollment_ids:
+                confidence = 0.0
+                outcome = "review"
+            elif match_count:
+                confidence = sum(float(value) for value in evidence.values()) / match_count
+                outcome = "review"
+            elif camera_coverage_ok:
+                confidence = 0.0
+                outcome = "absent"
+            else:
+                confidence = 0.0
+                outcome = "review"
+
             attendance = Attendance(
                 session_id=session["id"],
-                student_id=student["id"],
-                status="present",
-                confidence=sum(slot_scores) / len(slot_scores),
+                student_id=student_id,
+                status=outcome,
+                confidence=confidence,
                 camera_id=session.get("camera_id"),
-                timestamp=ended_at,
+                source="automatic",
+                timestamp=actual_end,
             )
-            await self.database.insert("attendance", attendance.model_dump())
+            attendance_data = attendance.model_dump(exclude_none=True)
+            if current:
+                attendance_data["id"] = current["id"]
+                attendance_data["created_at"] = current.get(
+                    "created_at", attendance_data["created_at"]
+                )
+                await self.database.replace(
+                    "attendance", current["id"], attendance_data
+                )
+            else:
+                try:
+                    await self.database.insert("attendance", attendance_data)
+                except DuplicateRecordError:
+                    if await self.database.find_one(
+                        "attendance",
+                        {
+                            "session_id": session["id"],
+                            "student_id": student_id,
+                        },
+                    ) is None:
+                        raise
 
         session["active"] = False
-        session["ended_at"] = ended_at
-        session["updated_at"] = ended_at
+        session["ends_at"] = actual_end
+        session["ended_at"] = actual_end
+        session["attendance_coverage"] = coverage
+        session["updated_at"] = actual_end
         await self.database.replace("sessions", session["id"], session)
         self._mobile_frames.pop(session["id"], None)
 
@@ -207,6 +313,21 @@ class AttendanceScheduler:
     def _session_students(
         session: dict[str, Any], students: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
+        roster_ids = session.get("roster_student_ids")
+        if roster_ids is not None:
+            return [
+                student for student in students if student["id"] in set(roster_ids)
+            ]
+        if session.get("attendance_scope") == "department":
+            return [
+                student
+                for student in students
+                if (
+                    session.get("department") is None
+                    or (student.get("department") or student.get("class_name"))
+                    == session["department"]
+                )
+            ]
         return [
             student
             for student in students

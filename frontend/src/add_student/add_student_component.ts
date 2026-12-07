@@ -32,7 +32,6 @@ export class AddStudent implements OnInit {
     fatherName = "";
     gender = "";
     age: string | number | null = "";
-    branch = "";
     department = "";
     year = "";
     sem = "";
@@ -96,7 +95,7 @@ export class AddStudent implements OnInit {
 
     downloadTemplate(): void {
         const headers = [
-            "name", "roll_no", "class_name", "department", "email",
+            "name", "roll_no", "department", "email",
             "father_name", "gender", "age", "year", "semester", "mobile_no",
             "address", "status",
         ];
@@ -151,7 +150,6 @@ export class AddStudent implements OnInit {
         this.fatherName = student.fatherName;
         this.gender = student.gender;
         this.age = String(student.age);
-        this.branch = student.branch;
         this.department = student.department ?? "";
         this.year = String(student.year);
         this.sem = String(student.sem);
@@ -187,7 +185,6 @@ export class AddStudent implements OnInit {
         this.fatherName = "";
         this.gender = "";
         this.age = "";
-        this.branch = "";
         this.department = this.departmentLocked ? this.assignedDepartment : "";
         this.year = "";
         this.sem = "";
@@ -216,7 +213,7 @@ export class AddStudent implements OnInit {
         return {
             name: this.name,
             roll_no: this.rollNo,
-            class_name: this.branch,
+            class_name: this.department,
             department: this.department,
             father_name: this.fatherName,
             gender: this.gender,
@@ -234,12 +231,10 @@ export class AddStudent implements OnInit {
             id: student.id,
             rollNo: student.roll_no,
             name: student.name,
-            class_name: student.class_name,
             department: student.department ?? "",
             fatherName: student.father_name ?? "",
             gender: student.gender ?? "",
             age: student.age ?? "",
-            branch: student.class_name,
             year: student.year ?? "",
             sem: student.semester ?? "",
             mobileNo: student.mobile_no ?? "",

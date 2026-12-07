@@ -6,7 +6,10 @@
 .student-header h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2rem); font-weight: 690; letter-spacing: -.04em; }
 .student-header p:not(.eyebrow) { margin: 7px 0 0; font-size: .88rem; }
 .exit-button { min-height: 37px; padding: 7px 12px; font-size: .78rem; }
-.attendance-section, .enrollment { min-width: 0; padding: clamp(17px, 2.5vw, 24px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.attendance-section, .enrollment, .profile-section { min-width: 0; padding: clamp(17px, 2.5vw, 24px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.profile-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 0; }
+.profile-details dt { color: var(--muted); font-size: .7rem; }
+.profile-details dd { overflow-wrap: anywhere; margin: 3px 0 0; font-size: .82rem; font-weight: 600; }
 .section-header { align-items: center; margin-bottom: 18px; }
 .section-header h2 { margin: 0; font-size: 1rem; font-weight: 660; letter-spacing: -.02em; }
 .section-header p:not(.eyebrow) { margin: 5px 0 0; font-size: .78rem; }
@@ -74,5 +77,5 @@ td { vertical-align: middle; font-size: .78rem; }
 button { min-height: 39px; margin: 5px 5px 5px 0; padding: 8px 13px; font-size: .8rem; }
 button:disabled { cursor: not-allowed; opacity: .55; }
 .restart-button { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
-@media (max-width: 640px) { .student-dashboard { padding: 22px 14px; } .student-header, .section-header { align-items: flex-start; flex-direction: column; } .period-select { width: 100%; } .summary-label { display: none; } .attendance-summary { gap: 11px; } }
+@media (max-width: 640px) { .student-dashboard { gap: 12px; padding: 16px 12px; } .student-header, .section-header { align-items: flex-start; flex-direction: column; } .attendance-section, .enrollment, .profile-section { padding: 15px 13px; } .profile-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; } .period-select { width: 100%; } .summary-label { display: none; } .attendance-summary { gap: 11px; padding: 11px; } .capture-actions { flex-direction: column; } button { width: 100%; min-height: 46px; margin: 4px 0; } .captured-poses { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 18px; } }
 @media (prefers-reduced-motion: reduce) { .checking-spinner { animation: none; } }

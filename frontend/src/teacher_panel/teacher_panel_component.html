@@ -61,17 +61,6 @@
           <input name="subject" [(ngModel)]="subject" [disabled]="!!activeSession?.active" required>
         </label>
         <label>
-          Session duration
-          <select name="duration" [(ngModel)]="durationMinutes" [disabled]="!!activeSession?.active">
-            <option [ngValue]="30">30 minutes</option>
-            <option [ngValue]="45">45 minutes</option>
-            <option [ngValue]="60">60 minutes</option>
-            <option [ngValue]="90">90 minutes</option>
-            <option [ngValue]="120">2 hours</option>
-            <option [ngValue]="240">4 hours</option>
-          </select>
-        </label>
-        <label>
           Attendance camera
           <select
             name="cameraSource"
@@ -118,7 +107,7 @@
           <video #mobilePreview autoplay muted playsinline aria-label="Live mobile camera preview"></video>
           <p role="status">
             @if (mobileStream) {
-              Camera is on, but automatic face matching is disabled. Frames will not mark attendance; use the roster to mark students present manually.
+              Camera preview is ready{{ mobileCameraResolution ? ' (' + mobileCameraResolution + ')' : '' }}. Face matching starts when you start the attendance session.
             } @else {
               Allow camera access to start the live preview.
             }
@@ -131,8 +120,13 @@
 
       <section class="processing-status" aria-label="Attendance processing status">
         <div class="processing-title"><span class="processing-icon" aria-hidden="true">⌁</span><div><strong>Attendance processing</strong><small>Current session capabilities</small></div></div>
-        <span class="processing-pill">Manual attendance</span>
-        <p>Automatic face matching is off, but you can still start a session and mark students present manually. Student photos alone do not enable automatic recognition.</p>
+        @if (automaticAttendanceEnabled) {
+          <span class="processing-pill">Automatic + manual</span>
+          <p>Confirmed face matches are marked present during the session. Students not detected remain pending until the session ends.</p>
+        } @else {
+          <span class="processing-pill">Manual only</span>
+          <p>Automatic attendance is disabled by backend validation settings. You can still start a session and mark students present manually.</p>
+        }
       </section>
 
       @if (!activeSession?.active && sessionSetupGuidance) {
@@ -142,7 +136,7 @@
       <div class="session-actions">
         @if (activeSession?.active) {
           <button type="button" class="danger" (click)="stopSession()">Stop attendance</button>
-          <span>Started {{ activeSession?.starts_at | date:'shortTime' }}</span>
+          <span>Elapsed {{ elapsedTime }}</span>
         } @else {
           <button
             type="button"
@@ -151,6 +145,7 @@
           >Start attendance</button>
         }
       </div>
+      <p class="helper">Sessions end when you stop attendance (8-hour safety limit).</p>
     </section>
 
     @if (activeSession) {
@@ -159,27 +154,27 @@
         <div class="monitoring-metrics">
           <article><span class="metric-icon roster-icon">▤</span><div><strong>{{ results.length }}</strong><small>Students on roster</small></div></article>
           <article><span class="metric-icon present-icon">✓</span><div><strong>{{ presentCount }}</strong><small>Marked present</small></div></article>
-          <article><span class="metric-icon review-icon">…</span><div><strong>{{ needsReviewCount }}</strong><small>Awaiting review</small></div></article>
+          <article><span class="metric-icon review-icon">…</span><div><strong>{{ needsReviewCount }}</strong><small>Need attention</small></div></article>
         </div>
       </section>
       <section class="roster-card" aria-labelledby="roster-title">
         <div class="section-heading roster-heading">
           <div>
             <p class="eyebrow">{{ activeSession.subject_id }} · Semester {{ activeSession.semester }}</p>
-            <h3 id="roster-title">{{ activeSession.class_name }} roster</h3>
+            <h3 id="roster-title">Students not marked present</h3>
           </div>
           <div class="present-count"><strong>{{ presentCount }}</strong><span>present</span></div>
         </div>
         <p class="helper">
-          The roster refreshes every five seconds. Until automatic face matching is validated and
-          enabled, mark students present manually when needed.
+          Only students who are not marked present are listed. The list refreshes every five
+          seconds so you can mark them present manually.
         </p>
         <label class="search">
           Search students
           <input
             name="studentSearch"
             [(ngModel)]="search"
-            placeholder="Search by name or roll number"
+            placeholder="Search students to review"
           >
         </label>
         @if (filteredResults.length) {
@@ -191,8 +186,8 @@
                   <span>Roll no. {{ student.roll_no }}</span>
                 </div>
                 <div class="student-status">
-                  <span [class.present]="student.status === 'present'">
-                    {{ student.status === 'present' ? 'Present' : student.status === 'pending' ? 'Waiting' : 'Needs review' }}
+                  <span [class.present]="student.status === 'present'" [class.absent]="student.status === 'absent'">
+                    {{ student.status === 'present' ? 'Present' : student.status === 'pending' ? 'Waiting' : student.status === 'absent' ? 'Absent' : 'Needs review' }}
                   </span>
                   @if (student.status !== 'present') {
                     <button type="button" class="secondary" (click)="markPresent(student.student_id)">Mark present</button>
@@ -201,8 +196,12 @@
               </article>
             }
           </div>
+        } @else if (!results.length) {
+          <p>No students are on this roster.</p>
+        } @else if (!needsReviewCount) {
+          <p>All students are marked present.</p>
         } @else {
-          <p>No students match this search in the selected class and semester.</p>
+          <p>No students to review match this search.</p>
         }
       </section>
     }

@@ -64,7 +64,8 @@
               "buildTarget": "classproject:build:production"
             },
             "development": {
-              "buildTarget": "classproject:build:development"
+              "buildTarget": "classproject:build:development",
+              "proxyConfig": "proxy.conf.json"
             }
           },
           "defaultConfiguration": "development"

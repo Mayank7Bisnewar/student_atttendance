@@ -126,7 +126,7 @@ class StudentRosterUpload(BaseModel):
 
 
 class MobileCameraFrame(BaseModel):
-    image: str = Field(min_length=1, max_length=1_400_000)
+    image: str = Field(min_length=1, max_length=2_800_000)
 
 
 class AttendanceResult(BaseModel):
@@ -704,17 +704,17 @@ async def start_teacher_session(
                 detail="Classroom camera is unavailable. Select the mobile camera to continue.",
             )
     students = await database.find_many("students")
-    if not any(
-        student.get("status", "active") == "active"
-        and student.get("class_name") == payload.class_name
-        and student.get("semester") == payload.semester
+    roster_students = [
+        student
+        for student in students
+        if student.get("status", "active") == "active"
         and (student.get("department") or student.get("class_name"))
         == teacher["department"]
-        for student in students
-    ):
+    ]
+    if not roster_students:
         raise HTTPException(
             status_code=404,
-            detail="No active students are assigned to this class and semester",
+            detail="No active students are assigned to your department",
         )
 
     starts_at = datetime.now(timezone.utc)
@@ -723,11 +723,13 @@ async def start_teacher_session(
         teacher_id=account["id"],
         camera_id=payload.camera_id,
         department=teacher["department"],
+        attendance_scope="department",
+        roster_student_ids=[student["id"] for student in roster_students],
         class_name=payload.class_name,
         semester=payload.semester,
         camera_source=payload.camera_source,
         starts_at=starts_at,
-        ends_at=starts_at + timedelta(minutes=payload.duration_minutes),
+        ends_at=starts_at + timedelta(hours=8),
         active=True,
     )
     await _ensure_session_available(request, session.model_dump())
@@ -763,7 +765,7 @@ async def submit_mobile_camera_frame(
         image_bytes = base64.b64decode(payload.image[len(prefix):], validate=True)
     except binascii.Error as error:
         raise HTTPException(status_code=422, detail="Invalid JPEG camera frame") from error
-    if not image_bytes or len(image_bytes) > 1_000_000:
+    if not image_bytes or len(image_bytes) > 2_000_000:
         raise HTTPException(status_code=413, detail="Camera frame is too large")
 
     try:
@@ -774,7 +776,7 @@ async def submit_mobile_camera_frame(
         raise HTTPException(
             status_code=422, detail="Invalid JPEG camera frame"
         ) from error
-    if frame is None or frame.shape[0] * frame.shape[1] > 4_000_000:
+    if frame is None or frame.shape[0] * frame.shape[1] > 8_000_000:
         raise HTTPException(
             status_code=422,
             detail="Camera frame is invalid or exceeds the supported resolution",
@@ -842,27 +844,34 @@ async def mark_manual_attendance(
         != teacher["department"]
     ):
         raise HTTPException(status_code=404, detail="Active student not found")
-    if (
-        account.get("role") == "teacher"
-        and session.get("class_name") is not None
-        and (
-            student.get("class_name") != session["class_name"]
-            or student.get("semester") != session.get("semester")
-        )
-    ):
-        raise HTTPException(status_code=404, detail="Active student not found")
-    if await database.find_one(
+    existing = await database.find_one(
         "attendance", {"session_id": session_id, "student_id": student_id}
-    ):
+    )
+    if existing and existing.get("status") == "present":
         raise HTTPException(
             status_code=409, detail="Attendance is already recorded for this student"
         )
+    now = datetime.now(timezone.utc)
+    if existing:
+        existing.update(
+            status="present",
+            confidence=0.0,
+            camera_id=session.get("camera_id"),
+            source="manual",
+            marked_by=account["id"],
+            timestamp=now,
+            updated_at=now,
+        )
+        await database.replace("attendance", existing["id"], existing)
+        return Attendance(**existing)
     attendance = Attendance(
         session_id=session_id,
         student_id=student_id,
         status="present",
         confidence=0.0,
         camera_id=session.get("camera_id"),
+        source="manual",
+        marked_by=account["id"],
     )
     try:
         await database.insert("attendance", attendance.model_dump(mode="json"))
@@ -1129,6 +1138,23 @@ async def delete_academic_calendar_item(
 
 
 @router.get(
+    "/students/me/profile",
+    response_model=Student,
+    tags=["Students"],
+)
+async def my_student_profile(
+    request: Request,
+    account: dict[str, Any] = Depends(require_student),
+) -> Student:
+    student = await request.app.state.database.find_one(
+        "students", {"id": account["id"]}
+    )
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student record not found")
+    return Student(**student)
+
+
+@router.get(
     "/students/me/attendance",
     response_model=list[StudentAttendanceRecord],
     tags=["Attendance"],
@@ -1160,7 +1186,7 @@ async def my_attendance(
         teacher_department = (teacher or {}).get("department")
         if department and teacher_department and department != teacher_department:
             continue
-        present = present_by_session.get(session["id"])
+        attendance_record = present_by_session.get(session["id"])
         records.append(
             StudentAttendanceRecord(
                 session_id=session["id"],
@@ -1168,8 +1194,18 @@ async def my_attendance(
                 starts_at=session["starts_at"],
                 ends_at=session["ends_at"],
                 subject=session.get("subject_id") or "",
-                status="present" if present else "pending" if session.get("active") else "absent",
-                confidence=float(present.get("confidence", 0)) if present else 0,
+                status=(
+                    attendance_record.get("status", "present")
+                    if attendance_record
+                    else "pending"
+                    if session.get("active")
+                    else "review"
+                ),
+                confidence=(
+                    float(attendance_record.get("confidence", 0))
+                    if attendance_record
+                    else 0
+                ),
             )
         )
     return sorted(records, key=lambda record: (record.date, record.subject), reverse=True)
@@ -1563,8 +1599,9 @@ async def import_students(
 
     headers = [header.strip().lstrip("\ufeff") for header in reader.fieldnames]
     reader.fieldnames = headers
-    required_headers = {"name", "roll_no", "class_name", "department", "email"}
+    required_headers = {"name", "roll_no", "department", "email"}
     allowed_headers = required_headers | {
+        "class_name",
         "father_name",
         "gender",
         "age",
@@ -1579,7 +1616,7 @@ async def import_students(
     if not required_headers.issubset(headers):
         raise HTTPException(
             status_code=422,
-            detail="CSV headers must include name, roll_no, class_name, department, email",
+            detail="CSV headers must include name, roll_no, department, email",
         )
     unknown_headers = set(headers) - allowed_headers
     if unknown_headers:
@@ -1634,7 +1671,7 @@ async def import_students(
             row_data["department"] = department
         missing_fields = [
             field
-            for field in ("name", "roll_no", "class_name", "department", "email")
+            for field in ("name", "roll_no", "department", "email")
             if not row_data.get(field)
         ]
         if missing_fields:
@@ -1642,6 +1679,7 @@ async def import_students(
                 status_code=422,
                 detail=f"Row {row_number}: required values missing for {', '.join(missing_fields)}",
             )
+        row_data["class_name"] = row_data.get("class_name") or row_data["department"]
         row_data["status"] = row_data.get("status") or "active"
         row_data = {key: value or None for key, value in row_data.items()}
         row_data["status"] = row_data["status"] or "active"
@@ -1833,7 +1871,7 @@ async def session_results(
                 if (student.get("department") or student.get("class_name"))
                 == department
             ]
-    if session.get("class_name") is not None:
+    if account.get("role") != "teacher" and session.get("class_name") is not None:
         students = [
             student
             for student in students
@@ -1851,7 +1889,7 @@ async def session_results(
                 name=student.get("name", ""),
                 roll_no=student.get("roll_no", ""),
                 status=(
-                    "present"
+                    present.get("status", "present")
                     if present
                     else "pending"
                     if session.get("active")

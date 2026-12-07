@@ -20,9 +20,12 @@
 .management-label { margin-top: 16px; }
 .nav-item {
   display: flex;
+  width: 100%;
   min-height: 42px;
   align-items: center;
+  justify-content: flex-start;
   gap: 12px;
+  min-width: 0;
   margin: 2px 0;
   padding: 0 12px;
   border: 0;
@@ -98,7 +101,8 @@
 .module-copy strong { font-size: .88rem; font-weight: 650; }
 .module-copy small { color: var(--muted); font-size: .76rem; line-height: 1.45; }
 .module-arrow { color: #a0a5b1; font-size: 1rem; }
-.welcome-card { display: flex; align-items: flex-start; gap: 14px; margin-top: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.overview-lower { display: grid; gap: 14px; margin-top: 18px; }
+.welcome-card { display: flex; align-items: flex-start; gap: 14px; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
 .welcome-mark { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 10px; background: #eaf7f1; color: var(--success); }
 .welcome-mark svg { width: 19px; height: 19px; }
 .welcome-card strong { font-size: .86rem; }

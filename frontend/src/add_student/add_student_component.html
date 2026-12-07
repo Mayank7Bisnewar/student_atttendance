@@ -22,7 +22,6 @@
                     <label>Enrollment number<input type="text" name="rollNo" placeholder="e.g. 24018" [(ngModel)]="rollNo" required></label>
                     <label>Student name<input type="text" name="name" placeholder="Full name" [(ngModel)]="name" required></label>
                     <label>Department<input type="text" name="department" placeholder="Department" [(ngModel)]="department" [readonly]="departmentLocked" required></label>
-                    <label>Class / branch<input type="text" name="branch" placeholder="e.g. Computer Science" [(ngModel)]="branch"></label>
                     <label>Academic year<input type="text" name="year" placeholder="e.g. 2" [(ngModel)]="year"></label>
                     <label>Semester<input type="text" name="sem" placeholder="e.g. 4" [(ngModel)]="sem"></label>
                     <label>School email<input type="email" name="email" placeholder="name@school.edu" [(ngModel)]="email" required></label>
@@ -74,7 +73,7 @@
                                 <tr>
                                     <td><div class="student-cell"><span class="student-avatar">{{ student.name.slice(0, 1).toUpperCase() }}</span><strong>{{ student.name }}</strong></div></td>
                                     <td>{{ student.rollNo }}</td>
-                                    <td>{{ student.department || student.branch || '—' }}</td>
+                                    <td>{{ student.department || '—' }}</td>
                                     <td>{{ student.sem || '—' }}</td>
                                     <td>{{ student.email || '—' }}</td>
                                     <td class="row-actions"><button type="button" class="secondary" (click)="edit(students.indexOf(student))">Edit</button><button type="button" class="text-danger" (click)="delete(students.indexOf(student))">Remove</button></td>
